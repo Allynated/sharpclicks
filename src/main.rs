@@ -194,6 +194,9 @@ fn button_to_string(button: rdev::Button) -> Option<String> {
         rdev::Button::Left => Some("LEFT_MOUSE".to_string()),
         rdev::Button::Right => Some("RIGHT_MOUSE".to_string()),
         rdev::Button::Middle => Some("MIDDLE_MOUSE".to_string()),
+        rdev::Button::Unknown(1) => Some("Unknown1".to_string()),
+        rdev::Button::Unknown(2) => Some("Unknown2".to_string()),
+        rdev::Button::Unknown(3) => Some("Unknown3".to_string()),
         rdev::Button::Unknown(4) => Some("Unknown4".to_string()),
         rdev::Button::Unknown(5) => Some("Unknown5".to_string()),
         rdev::Button::Unknown(6) => Some("Unknown6".to_string()),
@@ -718,8 +721,8 @@ fn click_timing_from_cps_cdc(cps: f32, cdc: f32, overhead_us: u64) -> ClickTimin
     let hold_us = (period_us * (cdc as f64 / 100.0)) as u64;
     let release_us = period_us as u64 - hold_us;
 
-    let hold_us = hold_us.saturating_sub(overhead_us).max(500);
-    let release_us = release_us.saturating_sub(overhead_us).max(500);
+    let hold_us = hold_us.saturating_sub(overhead_us).max(1000);
+    let release_us = release_us.saturating_sub(overhead_us).max(1000);
 
     ClickTiming {
         hold_us,
@@ -757,12 +760,13 @@ fn button_matches(input: &str, button: rdev::Button) -> bool {
         rdev::Button::Left => input == "LEFT_MOUSE",
         rdev::Button::Right => input == "RIGHT_MOUSE",
         rdev::Button::Middle => input == "MIDDLE_MOUSE",
-        rdev::Button::Unknown(n @ 4..=9) => input == format!("UNKNOWN{n}"),
+        rdev::Button::Unknown(n @ 1..=9) => input == format!("UNKNOWN{n}"),
         _ => false,
     }
 }
 
 fn handle_hook_event(event: rdev::Event) {
+    // println!("{:?}", event.event_type);
     if matches!(event.event_type, EventType::MouseMove { .. }) {
         return;
     }
@@ -999,9 +1003,10 @@ fn start_click_thread(config: ClickConfig) -> Option<Arc<AtomicBool>> {
         }
 
         let total_elapsed = start_time.elapsed().as_micros() as u64;
-        let detected_overhead_us = total_elapsed / calibration_iterations;
+        let detected_overhead_us = (total_elapsed / calibration_iterations) * 2; //presses AND releases but if I do presses as well it bugs out so.... yeah
 
-        let device_overhead_us = detected_overhead_us.clamp(50, 500);
+
+        let device_overhead_us = (detected_overhead_us.clamp(100, 1000) as f64 * 1.25) as u64;
         println!(
             "SharpClicks: Calibrated device input overhead to {}µs",
             device_overhead_us
