@@ -17,8 +17,8 @@ Started it as a hobby project to learn rust. Currently most of the application I
 
 | OS | Architectures | Status | Notes |
 |---|---|---|---|
-| Linux | x86_64, ARM64 (aarch64) | Supported (ARM64 untested) | **X11 session required.** Global input capture generally does not work under Wayland. |
-| Windows | x86_64, ARM64 | Supported | ARM64 tested on a Windows ARM laptop. |
+| Linux | x86_64, ARM64 (aarch64) | Supported (ARM64 untested) | **X11 session required.** Global input capture generally does not work under Wayland. Not tested on aarch64 |
+| Windows | x86_64, ARM64 | Supported | Not tested on x86_64 but it should work|
 | macOS | Intel and Apple Silicon (universal) | Experimental, untested | Grant the app **Accessibility** and **Input Monitoring** permission in System Settings → Privacy & Security. See [macOS notes](#macos-notes). |
 
 ### Linux and Wayland
