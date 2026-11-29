@@ -11,9 +11,9 @@ use enigo::{Button as EnigoButton, Direction, Enigo, Mouse, Settings};
 use rdev::{EventType, Key};
 use serde::{Deserialize, Serialize};
 use spin_sleep;
-use std::sync::{
+use std::{sync::{
     Arc, OnceLock, atomic::{AtomicBool, Ordering},
-};
+}, time::Instant};
 use std::thread;
 use std::time::Duration;
 use directories::ProjectDirs;
@@ -995,38 +995,45 @@ fn start_click_thread(config: ClickConfig) -> Option<Arc<AtomicBool>> {
         #[cfg(target_os = "linux")]
         enigo.set_delay(0);
 
-        let calibration_iterations = 20;
-        let start_time = std::time::Instant::now();
+        // let calibration_iterations = 20;
+        // let start_time = std::time::Instant::now();
 
-        for _ in 0..calibration_iterations {
-            let _ = enigo.button(output_button, Direction::Release);
-        }
+        // for _ in 0..calibration_iterations {
+        //     let _ = enigo.button(output_button, Direction::Release);
+        // }
 
-        let total_elapsed = start_time.elapsed().as_micros() as u64;
-        let detected_overhead_us = (total_elapsed / calibration_iterations) * 2; //presses AND releases but if I do presses as well it bugs out so.... yeah
+        // let total_elapsed = start_time.elapsed().as_micros() as u64;
+        // let detected_overhead_us = (total_elapsed / calibration_iterations) * 2; //presses AND releases but if I do presses as well it bugs out so.... yeah
 
 
-        let device_overhead_us = (detected_overhead_us.clamp(100, 1000) as f64 * 1.25) as u64;
-        println!(
-            "SharpClicks: Calibrated device input overhead to {}µs",
-            device_overhead_us
-        );
+        let device_overhead_us = 0; //(detected_overhead_us.clamp(100, 1000)/*  as f64 * 1.25*/) as u64;
 
-        let spin_sleeper = spin_sleep::SpinSleeper::new(200_000)
+        let spin_sleeper = spin_sleep::SpinSleeper::default()
             .with_spin_strategy(spin_sleep::SpinStrategy::SpinLoopHint);
 
+        let timing = click_timing_from_cps_cdc(config.cps, config.cdc, device_overhead_us);
+
+        let mut next_press = Instant::now();
+
         while global_running_loop.load(Ordering::SeqCst) {
-            if click_enabled_loop.load(Ordering::SeqCst) {
-                let timing = click_timing_from_cps_cdc(config.cps, config.cdc, device_overhead_us);
-
-                enigo.button(output_button, Direction::Press).ok();
-                spin_sleeper.sleep(Duration::from_micros(timing.hold_us));
-
-                enigo.button(output_button, Direction::Release).ok();
-                spin_sleeper.sleep(Duration::from_micros(timing.release_us));
-            } else {
+            if !click_enabled_loop.load(Ordering::SeqCst) {
                 spin_sleeper.sleep(Duration::from_millis(10));
+                next_press = Instant::now();
+                continue;
             }
+
+            enigo.button(output_button, Direction::Press).ok();
+            spin_sleeper.sleep_until(next_press + Duration::from_micros(timing.hold_us));
+
+            enigo.button(output_button, Direction::Release).ok();
+            next_press += Duration::from_micros(timing.hold_us + timing.release_us);
+
+            let now = Instant::now();
+            if now > next_press + Duration::from_micros(timing.hold_us) {
+                next_press = now;
+            }
+
+            spin_sleeper.sleep_until(next_press);
         }
 
         let _ = enigo.button(output_button, Direction::Release);
