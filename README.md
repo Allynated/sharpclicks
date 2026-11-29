@@ -11,15 +11,15 @@ Started it as a hobby project to learn rust. Currently most of the application I
 - **Hold** mode (clicks while the trigger is held) and **Toggle** mode (press once to start, again to stop)
 - Bind any supported keyboard key or mouse button as the trigger, and choose which mouse button gets clicked
 - Save, load and delete named profiles
-- Timing calibration at startup to compensate for input overhead
+- Drift-free click timing: clicks are scheduled against a fixed clock, so slow input calls don't pull the average CPS below the set value (if you just care about CPS, all you need to know is that you will get the CPS you want).
 
 ## Platform support
 
-| OS | Status | Notes |
-|---|---|---|
-| Linux | Supported | **X11 session required.** Global input capture generally does not work under Wayland. |
-| Windows | Supported | |
-| macOS | Not Supported Yet| ~~Grant the app **Accessibility** (and, if prompted, **Input Monitoring**) permission in System Settings → Privacy & Security.~~ |
+| OS | Architectures | Status | Notes |
+|---|---|---|---|
+| Linux | x86_64, ARM64 (aarch64) | Supported (ARM64 untested) | **X11 session required.** Global input capture generally does not work under Wayland. |
+| Windows | x86_64, ARM64 | Supported | ARM64 tested on a Windows ARM laptop. |
+| macOS | Intel and Apple Silicon (universal) | Experimental, untested | Grant the app **Accessibility** and **Input Monitoring** permission in System Settings → Privacy & Security. See [macOS notes](#macos-notes). |
 
 ### Linux and Wayland
 
@@ -31,11 +31,31 @@ echo $XDG_SESSION_TYPE
 
 It prints `x11` or `wayland`.
 
+### macOS notes
+
+The macOS build is unsigned, so the first launch is blocked by Gatekeeper. Right-click the binary and choose **Open**, or run:
+
+```bash
+xattr -d com.apple.quarantine ./sharpclicks
+```
+
+Then grant **Accessibility** (and, if prompted, **Input Monitoring**) permission and restart the app.
+
 ## Install
 
 ### Download a release (recommended)
 
-Prebuilt binaries are attached to each [release](https://github.com/Allynated/sharpclicks/releases) when available.
+Prebuilt binaries are attached to each [release](https://github.com/Allynated/sharpclicks/releases). Pick the file that matches your system:
+
+| System | File |
+|---|---|
+| Linux, Intel/AMD | `SharpClicks-x86_64.AppImage` |
+| Linux, ARM (Raspberry Pi, etc.) | `SharpClicks-aarch64.AppImage` |
+| Windows, Intel/AMD | `sharpclicks-windows-x86_64.exe` |
+| Windows, ARM | `sharpclicks-windows-aarch64.exe` |
+| macOS (Intel and Apple Silicon) | `sharpclicks-macos-universal.tar.gz` |
+
+Not sure which one you have? On Linux or macOS, run `uname -m`: `x86_64` means Intel/AMD, and `aarch64` or `arm64` means ARM. On Windows, check **Settings → System → About → System type**.
 
 **Linux AppImage:**
 
@@ -46,6 +66,13 @@ chmod +x SharpClicks-x86_64.AppImage
 
 If the AppImage won't start, install `libfuse2` (`sudo apt install libfuse2` on Debian/Ubuntu/Mint), or run it with `--appimage-extract-and-run`.
 
+**macOS:**
+
+```bash
+tar -xzf sharpclicks-macos-universal.tar.gz
+./sharpclicks
+```
+
 ### Build from source
 
 You need [Rust](https://rustup.rs) installed.
@@ -53,19 +80,18 @@ You need [Rust](https://rustup.rs) installed.
 ```bash
 git clone https://github.com/Allynated/sharpclicks
 cd sharpclicks
-cargo build --release
+cargo run --release
 ```
 
-The binary is written to `target/release/sharpclicks` (`sharpclicks.exe` on Windows). The first build takes a minute or so; later ones are much faster.
+To build without launching, use `cargo build --release`. The binary is written to `target/release/sharpclicks` (`sharpclicks.exe` on Windows). The first build takes a minute or so; later ones are much faster.
 
-You can also use the included scripts, which build and launch the app for you:
+On macOS, sign the binary after building so it isn't killed on launch:
 
 ```bash
-chmod +x run.sh   # Linux/macOS, first time only
-./run.sh
+cargo build --release
+codesign --force --sign - target/release/sharpclicks
+./target/release/sharpclicks
 ```
-
-On Windows, double-click `run.bat`.
 
 #### Linux build dependencies
 
@@ -102,19 +128,21 @@ Each profile stores the CPS, CDC, trigger, output button and click mode. You can
 ## Troubleshooting
 
 - **Nothing happens when I press the trigger (Linux):** check that you're on an X11 session, not Wayland (see above).
-- **Nothing happens (macOS):** make sure the app has Accessibility permission, then restart it.
-- **macOS says the app can't be opened:** the binary is unsigned. Right-click it and choose **Open**, or run `xattr -d com.apple.quarantine ./sharpclicks`.
+- **Nothing happens (macOS):** make sure the app has Accessibility and Input Monitoring permission, then restart it.
+- **macOS says the app can't be opened:** the binary is unsigned. See [macOS notes](#macos-notes).
+- **Windows warns that the app is from an unknown publisher:** the `.exe` is unsigned. Click **More info → Run anyway**.
 - **Clicks feel slower than the set CPS:** very high CPS values are limited by how fast your OS accepts input events. Try a lower value.
 - **Build error about a missing library (Linux):** see [Linux build dependencies](#linux-build-dependencies).
 
 ## Reporting bugs
 
-Please open an [issue](https://github.com/Allynated/sharpclicks/issues) and include your OS and version, whether you're on X11 or Wayland (Linux), and what you expected to happen.
+Please open an [issue](https://github.com/Allynated/sharpclicks/issues) and include your OS, CPU architecture (x86_64 or ARM) and version, whether you're on X11 or Wayland (Linux), and what you expected to happen.
 
 ## Acknowledgements
 
 The UI layout was generated with the [egui RAD GUI Builder](https://github.com/timschmidt/egui-rad-builder).
 Built with [eframe/egui](https://github.com/emilk/egui), [enigo](https://github.com/enigo-rs/enigo) and [rdev](https://github.com/Narsil/rdev).
+The application is mostly vibe coded (with the help of Claude) except the GUI.
 
 ## License
 
