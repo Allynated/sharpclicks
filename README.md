@@ -17,9 +17,9 @@ Started it as a hobby project to learn rust. Currently most of the application I
 
 | OS | Architectures | Status | Notes |
 |---|---|---|---|
-| Linux | x86_64, ARM64 (aarch64) | Supported (ARM64 untested) | **X11 session required.** Global input capture generally does not work under Wayland. Not tested on aarch64 |
-| Windows | x86_64, ARM64 | Supported | Not tested on x86_64 but it should work|
-| macOS | Intel and Apple Silicon (universal) | Experimental, untested | Grant the app **Accessibility** and **Input Monitoring** permission in System Settings → Privacy & Security. See [macOS notes](#macos-notes). |
+| Linux | x86_64, ARM64 (aarch64) | Supported | **X11 session required.** Global input capture generally does not work under Wayland. |
+| Windows | x86_64, ARM64 | Supported | Should work by just clicking the executable. Click **Learn more** and then **Run Anyway** if windows defender pops up|
+| macOS | Intel and Apple Silicon (universal) | Supported | Grant the app **Accessibility**(macOS 26 or earlier), **Device Control and Data Access**(macOS 27.0 to 27.2) or **System & App Protection Override**(macOS 27.3 or later) and **Input Monitoring** permission in System Settings → Privacy & Security. See [macOS notes](#macos-notes). |
 
 ### Linux and Wayland
 
@@ -33,13 +33,13 @@ It prints `x11` or `wayland`.
 
 ### macOS notes
 
-The macOS build is unsigned, so the first launch is blocked by Gatekeeper. Right-click the binary and choose **Open**, or run:
+Go to System Settings,
 
-```bash
-xattr -d com.apple.quarantine ./sharpclicks
-```
+Then grant **Accessibility** and **Input Monitoring** permission and restart the app.
 
-Then grant **Accessibility** (and, if prompted, **Input Monitoring**) permission and restart the app.
+If you're on macOS 27.0 to 27.2, then instead of Accessibility, give it **Device Control and Data Access** permissions
+
+If you're on macOS 27.3 or later, then instead of Accessibility, give it **System & App Protection Override** permissions
 
 ## Install
 
