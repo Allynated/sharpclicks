@@ -6,19 +6,23 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use directories::ProjectDirs;
 use eframe::egui::{self};
-use enigo::{Button as EnigoButton, Direction, Enigo, Mouse, Settings};
+use enigo::{Button as EnigoButton, Direction, Enigo, Keyboard, Mouse, Settings};
 use rdev::{EventType, Key};
 use serde::{Deserialize, Serialize};
 use spin_sleep;
-use std::{sync::{
-    Arc, OnceLock, atomic::{AtomicBool, Ordering},
-}, time::Instant};
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
-use directories::ProjectDirs;
 use std::{fs, path::PathBuf};
-use std::sync::mpsc::{self, Receiver};
+use std::{
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 
 use std::sync::{Mutex, MutexGuard, Once};
 
@@ -58,6 +62,15 @@ struct GeneratedState {
     binding_output: bool,
     binding_input_rx: Option<Receiver<String>>,
     binding_output_rx: Option<Receiver<String>>,
+    strafe_assist_enabled: bool,
+    strafe_left_key: String,
+    strafe_right_key: String,
+    strafe_front_key: String,
+    strafe_back_key: String,
+    precision_switch_enabled: bool,
+    precision_press_key: String,
+    precision_return_key: String,
+    precision_delay_ms: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -103,6 +116,15 @@ impl Default for GeneratedState {
             binding_output: false,
             binding_input_rx: None,
             binding_output_rx: None,
+            strafe_assist_enabled: false,
+            strafe_left_key: "A".to_owned(),
+            strafe_right_key: "D".to_owned(),
+            strafe_front_key: "W".to_owned(),
+            strafe_back_key: "S".to_owned(),
+            precision_switch_enabled: false,
+            precision_press_key: "4".to_owned(),
+            precision_return_key: "1".to_owned(),
+            precision_delay_ms: 150.0,
         }
     }
 }
@@ -208,14 +230,11 @@ fn button_to_string(button: rdev::Button) -> Option<String> {
 }
 
 fn generated_ui(ctx: &egui::Context, state: &mut GeneratedState) {
-
     if state.binding_input {
         ctx.input(|i| {
             for event in &i.events {
                 if let egui::Event::Key {
-                    key,
-                    pressed: true,
-                    ..
+                    key, pressed: true, ..
                 } = event
                 {
                     state.input = format!("{:?}", key);
@@ -263,7 +282,7 @@ fn generated_ui(ctx: &egui::Context, state: &mut GeneratedState) {
             .show(ctx, |ui| {});
     }
     egui::CentralPanel::default().show(ctx, |ui| {
-        let canvas = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(580.0, 500.0));
+        let canvas = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(870.0, 500.0));
         let _ = ui.allocate_painter(canvas.size(), egui::Sense::hover());
         ui.push_id(("widget", 42), |ui| {
             ui.scope_builder(
@@ -554,6 +573,140 @@ fn generated_ui(ctx: &egui::Context, state: &mut GeneratedState) {
                 },
             );
         });
+        ui.push_id(("widget", 60), |ui| {
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
+                    canvas.min + egui::vec2(580.0, 0.0),
+                    egui::vec2(290.0, 250.0),
+                )),
+                |ui| {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_min_size(egui::vec2(278.0, 238.0));
+                        ui.vertical(|ui| {
+                            ui.strong("Strafing Assist");
+                            ui.separator();
+                            if ui
+                                .checkbox(&mut state.strafe_assist_enabled, "Enable")
+                                .changed()
+                            {
+                                sync_strafe_assist(state);
+                            }
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.label("Front Key");
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut state.strafe_front_key)
+                                            .desired_width(70.0),
+                                    )
+                                    .changed()
+                                {
+                                    sync_strafe_assist(state);
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Back Key");
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut state.strafe_back_key)
+                                            .desired_width(70.0),
+                                    )
+                                    .changed()
+                                {
+                                    sync_strafe_assist(state);
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Left Key");
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut state.strafe_left_key)
+                                            .desired_width(70.0),
+                                    )
+                                    .changed()
+                                {
+                                    sync_strafe_assist(state);
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Right Key");
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut state.strafe_right_key)
+                                            .desired_width(70.0),
+                                    )
+                                    .changed()
+                                {
+                                    sync_strafe_assist(state);
+                                }
+                            });
+                        });
+                    });
+                },
+            );
+        });
+        ui.push_id(("widget", 61), |ui| {
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
+                    canvas.min + egui::vec2(580.0, 250.0),
+                    egui::vec2(290.0, 250.0),
+                )),
+                |ui| {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_min_size(egui::vec2(278.0, 238.0));
+                        ui.vertical(|ui| {
+                            ui.strong("Precision Switch");
+                            ui.separator();
+                            if ui
+                                .checkbox(&mut state.precision_switch_enabled, "Enable")
+                                .changed()
+                            {
+                                sync_precision_switch(state);
+                            }
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.label("Press Key");
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut state.precision_press_key)
+                                            .desired_width(90.0),
+                                    )
+                                    .changed()
+                                {
+                                    sync_precision_switch(state);
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Switch Back Key");
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut state.precision_return_key)
+                                            .desired_width(90.0),
+                                    )
+                                    .changed()
+                                {
+                                    sync_precision_switch(state);
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Delay (ms)");
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut state.precision_delay_ms)
+                                            .range(0.0..=5000.0)
+                                            .speed(5.0)
+                                            .fixed_decimals(0),
+                                    )
+                                    .changed()
+                                {
+                                    sync_precision_switch(state);
+                                }
+                            });
+                        });
+                    });
+                },
+            );
+        });
     });
 }
 
@@ -571,6 +724,9 @@ impl Default for SharpClicks {
 
 impl eframe::App for SharpClicks {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let _ = egui_ctx_slot().set(ctx.clone());
+        ensure_precision_watcher_started();
+
         generated_ui(ctx, &mut self.state);
     }
 }
@@ -588,7 +744,7 @@ fn main() -> eframe::Result<()> {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("SharpClicks")
             .with_resizable(false)
-            .with_inner_size([600.0, 520.0]),
+            .with_inner_size([890.0, 520.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -639,10 +795,9 @@ fn validate_profile_name(name: &str) -> Result<&str, String> {
     if name == "." || name == ".." || name.ends_with('.') {
         return Err("Profile name is not valid".to_string());
     }
-    if name
-        .chars()
-        .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
-    {
+    if name.chars().any(|c| {
+        c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+    }) {
         return Err("Profile name contains characters that aren't allowed".to_string());
     }
 
@@ -664,6 +819,7 @@ fn load_profile(state: &mut GeneratedState, profile_name: &str) -> Result<(), St
     state.input = profile_data.input;
     state.output = profile_data.output;
     state.click_mode = profile_data.click_mode;
+    sync_strafe_assist(state);
     state.save_name = clean_name.to_string();
 
     Ok(())
@@ -690,10 +846,18 @@ fn save_profile(state: &GeneratedState) -> Result<(), String> {
     let file_path = profile_dir.join(format!("{profile_name}.json"));
     let tmp_path = profile_dir.join(format!("{profile_name}.json.tmp"));
 
-    std::fs::write(&tmp_path, json)
-        .map_err(|err| format!("Failed to write profile file '{}': {err}", tmp_path.display()))?;
-    std::fs::rename(&tmp_path, &file_path)
-        .map_err(|err| format!("Failed to save profile file '{}': {err}", file_path.display()))?;
+    std::fs::write(&tmp_path, json).map_err(|err| {
+        format!(
+            "Failed to write profile file '{}': {err}",
+            tmp_path.display()
+        )
+    })?;
+    std::fs::rename(&tmp_path, &file_path).map_err(|err| {
+        format!(
+            "Failed to save profile file '{}': {err}",
+            file_path.display()
+        )
+    })?;
 
     Ok(())
 }
@@ -741,10 +905,15 @@ fn ensure_hook_started() {
         let (tx, rx) = mpsc::channel();
 
         thread::spawn(move || {
-            tx.send(()).ok(); // signal thread started
+            tx.send(()).ok();
 
             if let Err(err) = rdev::listen(|event| {
-                handle_hook_event(event);
+                if matches!(event.event_type, EventType::MouseMove { .. }) {
+                    return;
+                }
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    handle_hook_event(event);
+                }));
             }) {
                 eprintln!("{err:?}");
             }
@@ -765,15 +934,761 @@ fn button_matches(input: &str, button: rdev::Button) -> bool {
     }
 }
 
+fn enigo_key_from_rdev(key: Key) -> Option<enigo::Key> {
+    match key {
+        Key::F1 => Some(enigo::Key::F1),
+        Key::F2 => Some(enigo::Key::F2),
+        Key::F3 => Some(enigo::Key::F3),
+        Key::F4 => Some(enigo::Key::F4),
+        Key::F5 => Some(enigo::Key::F5),
+        Key::F6 => Some(enigo::Key::F6),
+        Key::F7 => Some(enigo::Key::F7),
+        Key::F8 => Some(enigo::Key::F8),
+        Key::F9 => Some(enigo::Key::F9),
+        Key::F10 => Some(enigo::Key::F10),
+        Key::F11 => Some(enigo::Key::F11),
+        Key::F12 => Some(enigo::Key::F12),
+        Key::Num0 => Some(enigo::Key::Unicode('0')),
+        Key::Num1 => Some(enigo::Key::Unicode('1')),
+        Key::Num2 => Some(enigo::Key::Unicode('2')),
+        Key::Num3 => Some(enigo::Key::Unicode('3')),
+        Key::Num4 => Some(enigo::Key::Unicode('4')),
+        Key::Num5 => Some(enigo::Key::Unicode('5')),
+        Key::Num6 => Some(enigo::Key::Unicode('6')),
+        Key::Num7 => Some(enigo::Key::Unicode('7')),
+        Key::Num8 => Some(enigo::Key::Unicode('8')),
+        Key::Num9 => Some(enigo::Key::Unicode('9')),
+        Key::Kp0 => Some(enigo::Key::Numpad0),
+        Key::Kp1 => Some(enigo::Key::Numpad1),
+        Key::Kp2 => Some(enigo::Key::Numpad2),
+        Key::Kp3 => Some(enigo::Key::Numpad3),
+        Key::Kp4 => Some(enigo::Key::Numpad4),
+        Key::Kp5 => Some(enigo::Key::Numpad5),
+        Key::Kp6 => Some(enigo::Key::Numpad6),
+        Key::Kp7 => Some(enigo::Key::Numpad7),
+        Key::Kp8 => Some(enigo::Key::Numpad8),
+        Key::Kp9 => Some(enigo::Key::Numpad9),
+        Key::KeyA => Some(enigo::Key::Unicode('a')),
+        Key::KeyB => Some(enigo::Key::Unicode('b')),
+        Key::KeyC => Some(enigo::Key::Unicode('c')),
+        Key::KeyD => Some(enigo::Key::Unicode('d')),
+        Key::KeyE => Some(enigo::Key::Unicode('e')),
+        Key::KeyF => Some(enigo::Key::Unicode('f')),
+        Key::KeyG => Some(enigo::Key::Unicode('g')),
+        Key::KeyH => Some(enigo::Key::Unicode('h')),
+        Key::KeyI => Some(enigo::Key::Unicode('i')),
+        Key::KeyJ => Some(enigo::Key::Unicode('j')),
+        Key::KeyK => Some(enigo::Key::Unicode('k')),
+        Key::KeyL => Some(enigo::Key::Unicode('l')),
+        Key::KeyM => Some(enigo::Key::Unicode('m')),
+        Key::KeyN => Some(enigo::Key::Unicode('n')),
+        Key::KeyO => Some(enigo::Key::Unicode('o')),
+        Key::KeyP => Some(enigo::Key::Unicode('p')),
+        Key::KeyQ => Some(enigo::Key::Unicode('q')),
+        Key::KeyR => Some(enigo::Key::Unicode('r')),
+        Key::KeyS => Some(enigo::Key::Unicode('s')),
+        Key::KeyT => Some(enigo::Key::Unicode('t')),
+        Key::KeyU => Some(enigo::Key::Unicode('u')),
+        Key::KeyV => Some(enigo::Key::Unicode('v')),
+        Key::KeyW => Some(enigo::Key::Unicode('w')),
+        Key::KeyX => Some(enigo::Key::Unicode('x')),
+        Key::KeyY => Some(enigo::Key::Unicode('y')),
+        Key::KeyZ => Some(enigo::Key::Unicode('z')),
+        Key::Space => Some(enigo::Key::Space),
+        Key::Tab => Some(enigo::Key::Tab),
+        Key::Escape => Some(enigo::Key::Escape),
+        Key::Return => Some(enigo::Key::Return),
+        Key::Backspace => Some(enigo::Key::Backspace),
+        Key::Delete => Some(enigo::Key::Delete),
+        #[cfg(not(target_os = "macos"))]
+        Key::Insert => Some(enigo::Key::Insert),
+        Key::Home => Some(enigo::Key::Home),
+        Key::End => Some(enigo::Key::End),
+        Key::PageUp => Some(enigo::Key::PageUp),
+        Key::PageDown => Some(enigo::Key::PageDown),
+        Key::UpArrow => Some(enigo::Key::UpArrow),
+        Key::DownArrow => Some(enigo::Key::DownArrow),
+        Key::LeftArrow => Some(enigo::Key::LeftArrow),
+        Key::RightArrow => Some(enigo::Key::RightArrow),
+        Key::ShiftLeft => Some(enigo::Key::Shift),
+        Key::ShiftRight => Some(enigo::Key::RShift),
+        Key::ControlLeft => Some(enigo::Key::Control),
+        Key::ControlRight => Some(enigo::Key::RControl),
+        Key::Alt => Some(enigo::Key::Alt),
+        Key::AltGr => Some(enigo::Key::Alt),
+        Key::MetaLeft => Some(enigo::Key::Meta),
+        Key::MetaRight => Some(enigo::Key::Meta),
+        Key::CapsLock => Some(enigo::Key::CapsLock),
+        Key::KpPlus => Some(enigo::Key::Add),
+        Key::KpMinus => Some(enigo::Key::Subtract),
+        Key::KpMultiply => Some(enigo::Key::Multiply),
+        Key::KpDivide => Some(enigo::Key::Divide),
+        #[cfg(not(target_os = "macos"))]
+        Key::PrintScreen => Some(enigo::Key::Print),
+        Key::BackQuote => Some(enigo::Key::Unicode('`')),
+        Key::Minus => Some(enigo::Key::Unicode('-')),
+        Key::Equal => Some(enigo::Key::Unicode('=')),
+        Key::LeftBracket => Some(enigo::Key::Unicode('[')),
+        Key::RightBracket => Some(enigo::Key::Unicode(']')),
+        Key::SemiColon => Some(enigo::Key::Unicode(';')),
+        Key::Quote => Some(enigo::Key::Unicode('\'')),
+        Key::BackSlash => Some(enigo::Key::Unicode('\\')),
+        Key::IntlBackslash => Some(enigo::Key::Unicode('\\')),
+        Key::Comma => Some(enigo::Key::Unicode(',')),
+        Key::Dot => Some(enigo::Key::Unicode('.')),
+        Key::Slash => Some(enigo::Key::Unicode('/')),
+        #[cfg(target_os = "macos")]
+        Key::Insert | Key::PrintScreen => None,
+        Key::NumLock | Key::ScrollLock | Key::Pause => None,
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct AxisSuppression {
+    phys_held: bool,
+    suppressed: bool,
+}
+
+struct StrafeAssistRuntime {
+    enabled: bool,
+    front: Option<Key>,
+    back: Option<Key>,
+    left: Option<Key>,
+    right: Option<Key>,
+    front_state: AxisSuppression,
+    back_state: AxisSuppression,
+    left_state: AxisSuppression,
+    right_state: AxisSuppression,
+}
+
+static STRAFE_ASSIST: Mutex<StrafeAssistRuntime> = Mutex::new(StrafeAssistRuntime {
+    enabled: false,
+    front: Some(Key::KeyW),
+    back: Some(Key::KeyS),
+    left: Some(Key::KeyA),
+    right: Some(Key::KeyD),
+    front_state: AxisSuppression {
+        phys_held: false,
+        suppressed: false,
+    },
+    back_state: AxisSuppression {
+        phys_held: false,
+        suppressed: false,
+    },
+    left_state: AxisSuppression {
+        phys_held: false,
+        suppressed: false,
+    },
+    right_state: AxisSuppression {
+        phys_held: false,
+        suppressed: false,
+    },
+});
+
+fn should_suppress_key_event(key: Key, is_down: bool) -> bool {
+    let mut s = STRAFE_ASSIST.lock().unwrap_or_else(|p| p.into_inner());
+    if !s.enabled {
+        return false;
+    }
+
+    let front = s.front;
+    let back = s.back;
+    let left = s.left;
+    let right = s.right;
+    let s = &mut *s;
+
+    if Some(key) == front {
+        if is_down {
+            let opp_held = s.back_state.phys_held;
+            s.front_state.phys_held = true;
+            s.front_state.suppressed = false;
+            if opp_held {
+                s.back_state.suppressed = true;
+            }
+            false
+        } else {
+            s.front_state.phys_held = false;
+            s.front_state.suppressed = false;
+            false
+        }
+    } else if Some(key) == back {
+        if is_down {
+            let opp_held = s.front_state.phys_held;
+            s.back_state.phys_held = true;
+            s.back_state.suppressed = false;
+            if opp_held {
+                s.front_state.suppressed = true;
+            }
+            false
+        } else {
+            s.back_state.phys_held = false;
+            s.back_state.suppressed = false;
+            false
+        }
+    } else if Some(key) == left {
+        if is_down {
+            let opp_held = s.right_state.phys_held;
+            s.left_state.phys_held = true;
+            s.left_state.suppressed = false;
+            if opp_held {
+                s.right_state.suppressed = true;
+            }
+            false
+        } else {
+            s.left_state.phys_held = false;
+            s.left_state.suppressed = false;
+            false
+        }
+    } else if Some(key) == right {
+        if is_down {
+            let opp_held = s.left_state.phys_held;
+            s.right_state.phys_held = true;
+            s.right_state.suppressed = false;
+            if opp_held {
+                s.left_state.suppressed = true;
+            }
+            false
+        } else {
+            s.right_state.phys_held = false;
+            s.right_state.suppressed = false;
+            false
+        }
+    } else {
+        false
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ensure_macos_strafe_tap_started() {
+    static TAP_ONCE: Once = Once::new();
+    TAP_ONCE.call_once(|| {
+        thread::spawn(|| unsafe {
+            use std::ffi::c_void;
+
+            type CFMachPortRef = *mut c_void;
+            type CFRunLoopSourceRef = *mut c_void;
+            type CFRunLoopRef = *mut c_void;
+            type CFStringRef = *const c_void;
+            type CGEventRef = *mut c_void;
+            type CGEventTapProxy = *mut c_void;
+            type CGEventMask = u64;
+            type CGEventSourceRef = *mut c_void;
+
+            const K_CG_HID_EVENT_TAP: u32 = 0;
+            const K_CG_HEAD_INSERT_EVENT_TAP: u32 = 0;
+            const K_CG_EVENT_TAP_OPTION_DEFAULT: u32 = 0;
+            const K_CG_EVENT_KEY_DOWN: u32 = 10;
+            const K_CG_EVENT_KEY_UP: u32 = 11;
+            const K_CG_KEYBOARD_EVENT_KEYCODE: i64 = 9;
+            const K_CG_KEYBOARD_EVENT_AUTOREPEAT: i64 = 8;
+            const K_CG_EVENT_SOURCE_USER_DATA: i64 = 42;
+            const STRAFE_TAG: i64 = 0x5348_5250; // "SHRP"
+
+            type CGEventTapCallBack = extern "C" fn(
+                proxy: CGEventTapProxy,
+                event_type: u32,
+                event: CGEventRef,
+                user_info: *mut c_void,
+            ) -> CGEventRef;
+
+            unsafe extern "C" {
+                fn CGEventTapCreate(
+                    tap: u32,
+                    place: u32,
+                    options: u32,
+                    events_of_interest: CGEventMask,
+                    callback: CGEventTapCallBack,
+                    user_info: *mut c_void,
+                ) -> CFMachPortRef;
+                fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+                fn CGEventSourceCreate(state_id: i32) -> CGEventSourceRef;
+                fn CGEventCreateKeyboardEvent(
+                    source: CGEventSourceRef,
+                    virtual_key: u16,
+                    key_down: bool,
+                ) -> CGEventRef;
+                fn CGEventGetIntegerValueField(event: CGEventRef, field: i64) -> i64;
+                fn CGEventSetIntegerValueField(event: CGEventRef, field: i64, value: i64);
+                fn CGEventPost(tap: u32, event: CGEventRef);
+                fn CFRelease(cf: *const c_void);
+                fn CFMachPortCreateRunLoopSource(
+                    allocator: *const c_void,
+                    port: CFMachPortRef,
+                    order: isize,
+                ) -> CFRunLoopSourceRef;
+                fn CFRunLoopGetCurrent() -> CFRunLoopRef;
+                fn CFRunLoopAddSource(
+                    rl: CFRunLoopRef,
+                    source: CFRunLoopSourceRef,
+                    mode: CFStringRef,
+                );
+                fn CFRunLoopRun();
+                static kCFRunLoopCommonModes: CFStringRef;
+            }
+
+            unsafe fn post_synthetic_key_up(keycode: u16) {
+                let source = CGEventSourceCreate(1); // kCGEventSourceStateHIDSystemState
+                let ev = CGEventCreateKeyboardEvent(source, keycode, false);
+                if !ev.is_null() {
+                    CGEventSetIntegerValueField(ev, K_CG_EVENT_SOURCE_USER_DATA, STRAFE_TAG);
+                    CGEventPost(K_CG_HID_EVENT_TAP, ev);
+                    CFRelease(ev);
+                }
+                if !source.is_null() {
+                    CFRelease(source);
+                }
+            }
+
+            unsafe fn post_synthetic_key_down(keycode: u16) {
+                let source = CGEventSourceCreate(1); // kCGEventSourceStateHIDSystemState
+                let ev = CGEventCreateKeyboardEvent(source, keycode, true);
+                if !ev.is_null() {
+                    CGEventSetIntegerValueField(ev, K_CG_EVENT_SOURCE_USER_DATA, STRAFE_TAG);
+                    CGEventPost(K_CG_HID_EVENT_TAP, ev);
+                    CFRelease(ev);
+                }
+                if !source.is_null() {
+                    CFRelease(source);
+                }
+            }
+
+            fn key_from_macos_keycode(code: u16) -> Option<Key> {
+                match code {
+                    0 => Some(Key::KeyA),
+                    11 => Some(Key::KeyB),
+                    8 => Some(Key::KeyC),
+                    2 => Some(Key::KeyD),
+                    14 => Some(Key::KeyE),
+                    3 => Some(Key::KeyF),
+                    5 => Some(Key::KeyG),
+                    4 => Some(Key::KeyH),
+                    34 => Some(Key::KeyI),
+                    38 => Some(Key::KeyJ),
+                    40 => Some(Key::KeyK),
+                    37 => Some(Key::KeyL),
+                    46 => Some(Key::KeyM),
+                    45 => Some(Key::KeyN),
+                    31 => Some(Key::KeyO),
+                    35 => Some(Key::KeyP),
+                    12 => Some(Key::KeyQ),
+                    15 => Some(Key::KeyR),
+                    1 => Some(Key::KeyS),
+                    17 => Some(Key::KeyT),
+                    32 => Some(Key::KeyU),
+                    9 => Some(Key::KeyV),
+                    13 => Some(Key::KeyW),
+                    7 => Some(Key::KeyX),
+                    16 => Some(Key::KeyY),
+                    6 => Some(Key::KeyZ),
+                    29 => Some(Key::Num0),
+                    18 => Some(Key::Num1),
+                    19 => Some(Key::Num2),
+                    20 => Some(Key::Num3),
+                    21 => Some(Key::Num4),
+                    23 => Some(Key::Num5),
+                    22 => Some(Key::Num6),
+                    26 => Some(Key::Num7),
+                    28 => Some(Key::Num8),
+                    25 => Some(Key::Num9),
+                    _ => None,
+                }
+            }
+
+            fn keycode_for_strafe_key(key: Key) -> Option<u16> {
+                match key {
+                    Key::KeyA => Some(0),
+                    Key::KeyB => Some(11),
+                    Key::KeyC => Some(8),
+                    Key::KeyD => Some(2),
+                    Key::KeyE => Some(14),
+                    Key::KeyF => Some(3),
+                    Key::KeyG => Some(5),
+                    Key::KeyH => Some(4),
+                    Key::KeyI => Some(34),
+                    Key::KeyJ => Some(38),
+                    Key::KeyK => Some(40),
+                    Key::KeyL => Some(37),
+                    Key::KeyM => Some(46),
+                    Key::KeyN => Some(45),
+                    Key::KeyO => Some(31),
+                    Key::KeyP => Some(35),
+                    Key::KeyQ => Some(12),
+                    Key::KeyR => Some(15),
+                    Key::KeyS => Some(1),
+                    Key::KeyT => Some(17),
+                    Key::KeyU => Some(32),
+                    Key::KeyV => Some(9),
+                    Key::KeyW => Some(13),
+                    Key::KeyX => Some(7),
+                    Key::KeyY => Some(16),
+                    Key::KeyZ => Some(6),
+                    Key::Num0 => Some(29),
+                    Key::Num1 => Some(18),
+                    Key::Num2 => Some(19),
+                    Key::Num3 => Some(20),
+                    Key::Num4 => Some(21),
+                    Key::Num5 => Some(23),
+                    Key::Num6 => Some(22),
+                    Key::Num7 => Some(26),
+                    Key::Num8 => Some(28),
+                    Key::Num9 => Some(25),
+                    _ => None,
+                }
+            }
+
+            extern "C" fn tap_callback(
+                _proxy: CGEventTapProxy,
+                event_type: u32,
+                event: CGEventRef,
+                _user_info: *mut c_void,
+            ) -> CGEventRef {
+                if event.is_null() {
+                    return event;
+                }
+
+                let tag =
+                    unsafe { CGEventGetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA) };
+                if tag == STRAFE_TAG {
+                    return event;
+                }
+
+                let code = unsafe {
+                    CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) as u16
+                };
+                let is_repeat = unsafe {
+                    CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_AUTOREPEAT) != 0
+                };
+
+                let key = key_from_macos_keycode(code);
+
+                if let Some(k) = key {
+                    if event_type == K_CG_EVENT_KEY_DOWN {
+                        if is_repeat {
+                            let s = STRAFE_ASSIST.lock().unwrap_or_else(|p| p.into_inner());
+                            let drop_repeat = s.enabled
+                                && ((Some(k) == s.front
+                                    && s.front_state.suppressed
+                                    && s.back_state.phys_held)
+                                    || (Some(k) == s.back
+                                        && s.back_state.suppressed
+                                        && s.front_state.phys_held)
+                                    || (Some(k) == s.left
+                                        && s.left_state.suppressed
+                                        && s.right_state.phys_held)
+                                    || (Some(k) == s.right
+                                        && s.right_state.suppressed
+                                        && s.left_state.phys_held));
+                            if drop_repeat {
+                                return std::ptr::null_mut();
+                            }
+                        } else {
+                            if should_suppress_key_event(k, true) {
+                                return std::ptr::null_mut();
+                            }
+                            {
+                                let mut p =
+                                    PRECISION_SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+                                if p.enabled && p.press_key == Some(k) {
+                                    p.pending_return_at = Some(
+                                        Instant::now()
+                                            + Duration::from_millis(p.delay_ms.max(0.0) as u64),
+                                    );
+                                }
+                            }
+                            let opp_code = {
+                                let s = STRAFE_ASSIST.lock().unwrap_or_else(|p| p.into_inner());
+                                if !s.enabled {
+                                    None
+                                } else if Some(k) == s.front && s.back_state.suppressed {
+                                    s.back.and_then(keycode_for_strafe_key)
+                                } else if Some(k) == s.back && s.front_state.suppressed {
+                                    s.front.and_then(keycode_for_strafe_key)
+                                } else if Some(k) == s.left && s.right_state.suppressed {
+                                    s.right.and_then(keycode_for_strafe_key)
+                                } else if Some(k) == s.right && s.left_state.suppressed {
+                                    s.left.and_then(keycode_for_strafe_key)
+                                } else {
+                                    None
+                                }
+                            };
+                            if let Some(opp) = opp_code {
+                                unsafe { post_synthetic_key_up(opp) };
+                            }
+                        }
+                    } else if event_type == K_CG_EVENT_KEY_UP {
+                        let reassert_code = {
+                            let s = STRAFE_ASSIST.lock().unwrap_or_else(|p| p.into_inner());
+                            if !s.enabled {
+                                None
+                            } else if Some(k) == s.front && s.back_state.phys_held {
+                                s.back.and_then(keycode_for_strafe_key)
+                            } else if Some(k) == s.back && s.front_state.phys_held {
+                                s.front.and_then(keycode_for_strafe_key)
+                            } else if Some(k) == s.left && s.right_state.phys_held {
+                                s.right.and_then(keycode_for_strafe_key)
+                            } else if Some(k) == s.right && s.left_state.phys_held {
+                                s.left.and_then(keycode_for_strafe_key)
+                            } else {
+                                None
+                            }
+                        };
+                        if should_suppress_key_event(k, false) {
+                            return std::ptr::null_mut();
+                        }
+                        if let Some(code) = reassert_code {
+                            unsafe { post_synthetic_key_down(code) };
+                        }
+                    }
+                }
+
+                event
+            }
+
+            let mask: CGEventMask = (1u64 << K_CG_EVENT_KEY_DOWN) | (1u64 << K_CG_EVENT_KEY_UP);
+            let tap = CGEventTapCreate(
+                K_CG_HID_EVENT_TAP,
+                K_CG_HEAD_INSERT_EVENT_TAP,
+                K_CG_EVENT_TAP_OPTION_DEFAULT,
+                mask,
+                tap_callback,
+                std::ptr::null_mut(),
+            );
+
+            if tap.is_null() {
+                eprintln!("Failed to create CGEventTap (check Input Monitoring / Accessibility)");
+                return;
+            }
+
+            let source = CFMachPortCreateRunLoopSource(std::ptr::null(), tap, 0);
+            let loop_ref = CFRunLoopGetCurrent();
+            CFRunLoopAddSource(loop_ref, source, kCFRunLoopCommonModes);
+            CGEventTapEnable(tap, true);
+            CFRunLoopRun();
+        });
+    });
+}
+
+fn sync_strafe_assist(state: &GeneratedState) {
+    ensure_hook_started();
+    #[cfg(target_os = "macos")]
+    ensure_macos_strafe_tap_started();
+
+    let mut s = STRAFE_ASSIST.lock().unwrap_or_else(|p| p.into_inner());
+    s.enabled = state.strafe_assist_enabled;
+    s.front = parse_key(&state.strafe_front_key);
+    s.back = parse_key(&state.strafe_back_key);
+    s.left = parse_key(&state.strafe_left_key);
+    s.right = parse_key(&state.strafe_right_key);
+    if !s.enabled {
+        s.front_state = AxisSuppression::default();
+        s.back_state = AxisSuppression::default();
+        s.left_state = AxisSuppression::default();
+        s.right_state = AxisSuppression::default();
+    }
+}
+
+struct PrecisionSwitchRuntime {
+    enabled: bool,
+    press_key: Option<Key>,
+    return_key: Option<Key>,
+    delay_ms: f32,
+    pending_return_at: Option<Instant>,
+}
+
+static PRECISION_SWITCH: Mutex<PrecisionSwitchRuntime> = Mutex::new(PrecisionSwitchRuntime {
+    enabled: false,
+    press_key: Some(Key::ShiftLeft),
+    return_key: Some(Key::Space),
+    delay_ms: 150.0,
+    pending_return_at: None,
+});
+
+#[cfg(target_os = "macos")]
+fn keycode_for_macos_key(key: Key) -> Option<u16> {
+    match key {
+        Key::KeyA => Some(0),
+        Key::KeyB => Some(11),
+        Key::KeyC => Some(8),
+        Key::KeyD => Some(2),
+        Key::KeyE => Some(14),
+        Key::KeyF => Some(3),
+        Key::KeyG => Some(5),
+        Key::KeyH => Some(4),
+        Key::KeyI => Some(34),
+        Key::KeyJ => Some(38),
+        Key::KeyK => Some(40),
+        Key::KeyL => Some(37),
+        Key::KeyM => Some(46),
+        Key::KeyN => Some(45),
+        Key::KeyO => Some(31),
+        Key::KeyP => Some(35),
+        Key::KeyQ => Some(12),
+        Key::KeyR => Some(15),
+        Key::KeyS => Some(1),
+        Key::KeyT => Some(17),
+        Key::KeyU => Some(32),
+        Key::KeyV => Some(9),
+        Key::KeyW => Some(13),
+        Key::KeyX => Some(7),
+        Key::KeyY => Some(16),
+        Key::KeyZ => Some(6),
+        Key::Num0 => Some(29),
+        Key::Num1 => Some(18),
+        Key::Num2 => Some(19),
+        Key::Num3 => Some(20),
+        Key::Num4 => Some(21),
+        Key::Num5 => Some(23),
+        Key::Num6 => Some(22),
+        Key::Num7 => Some(26),
+        Key::Num8 => Some(28),
+        Key::Num9 => Some(25),
+        Key::Space => Some(49),
+        Key::ShiftLeft => Some(56),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn post_precision_cg_key(keycode: u16, key_down: bool) {
+    use std::ffi::c_void;
+
+    type CGEventRef = *mut c_void;
+    type CGEventSourceRef = *mut c_void;
+
+    const K_CG_HID_EVENT_TAP: u32 = 0;
+    const K_CG_EVENT_SOURCE_USER_DATA: i64 = 42;
+    const STRAFE_TAG: i64 = 0x5348_5250; // "SHRP"
+
+    unsafe extern "C" {
+        fn CGEventSourceCreate(state_id: i32) -> CGEventSourceRef;
+        fn CGEventCreateKeyboardEvent(
+            source: CGEventSourceRef,
+            virtual_key: u16,
+            key_down: bool,
+        ) -> CGEventRef;
+        fn CGEventSetIntegerValueField(event: CGEventRef, field: i64, value: i64);
+        fn CGEventPost(tap: u32, event: CGEventRef);
+        fn CFRelease(cf: *const c_void);
+    }
+
+    let source = CGEventSourceCreate(1); // kCGEventSourceStateHIDSystemState
+    let ev = CGEventCreateKeyboardEvent(source, keycode, key_down);
+    if !ev.is_null() {
+        CGEventSetIntegerValueField(ev, K_CG_EVENT_SOURCE_USER_DATA, STRAFE_TAG);
+        CGEventPost(K_CG_HID_EVENT_TAP, ev);
+        CFRelease(ev);
+    }
+    if !source.is_null() {
+        CFRelease(source);
+    }
+}
+
+fn precision_return_tx() -> &'static mpsc::Sender<Key> {
+    static TX: OnceLock<mpsc::Sender<Key>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Key>();
+        thread::spawn(move || {
+            #[cfg(not(target_os = "macos"))]
+            let mut enigo = Enigo::new(&Settings::default()).ok();
+
+            while let Ok(key) = rx.recv() {
+                #[cfg(target_os = "macos")]
+                if let Some(code) = keycode_for_macos_key(key) {
+                    unsafe {
+                        post_precision_cg_key(code, true);
+                        thread::sleep(Duration::from_millis(30));
+                        post_precision_cg_key(code, false);
+                    }
+                }
+
+                #[cfg(not(target_os = "macos"))]
+                if let Some(enigo_key) = enigo_key_from_rdev(key) {
+                    if enigo.is_none() {
+                        enigo = Enigo::new(&Settings::default()).ok();
+                    }
+                    if let Some(e) = enigo.as_mut() {
+                        let _ = e.key(enigo_key, Direction::Press);
+                        thread::sleep(Duration::from_millis(30));
+                        let _ = e.key(enigo_key, Direction::Release);
+                    }
+                }
+            }
+        });
+        tx
+    })
+}
+
+fn egui_ctx_slot() -> &'static OnceLock<egui::Context> {
+    static CTX: OnceLock<egui::Context> = OnceLock::new();
+    &CTX
+}
+
+fn ensure_precision_watcher_started() {
+    static WATCHER_ONCE: Once = Once::new();
+    WATCHER_ONCE.call_once(|| {
+        thread::spawn(|| {
+            loop {
+                thread::sleep(Duration::from_millis(5));
+
+                let return_key = {
+                    let mut p = PRECISION_SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+                    if !p.enabled {
+                        p.pending_return_at = None;
+                        None
+                    } else if let Some(deadline) = p.pending_return_at {
+                        if Instant::now() >= deadline {
+                            p.pending_return_at = None;
+                            p.return_key
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                };
+
+                if let Some(key) = return_key {
+                    let _ = precision_return_tx().send(key);
+                    if let Some(ctx) = egui_ctx_slot().get() {
+                        ctx.request_repaint();
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn sync_precision_switch(state: &GeneratedState) {
+    ensure_hook_started();
+    #[cfg(target_os = "macos")]
+    ensure_macos_strafe_tap_started();
+    let mut p = PRECISION_SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+    p.enabled = state.precision_switch_enabled;
+    p.press_key = parse_key(&state.precision_press_key);
+    p.return_key = parse_key(&state.precision_return_key);
+    p.delay_ms = state.precision_delay_ms.max(0.0);
+    if !p.enabled {
+        p.pending_return_at = None;
+    }
+}
+
 fn handle_hook_event(event: rdev::Event) {
     // println!("{:?}", event.event_type);
     if matches!(event.event_type, EventType::MouseMove { .. }) {
         return;
     }
 
+    if let EventType::KeyPress(k) = event.event_type {
+        let mut p = PRECISION_SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+        if p.enabled && p.press_key == Some(k) {
+            p.pending_return_at =
+                Some(Instant::now() + Duration::from_millis(p.delay_ms.max(0.0) as u64));
+        }
+    }
+
     let mut hook = hook_lock();
 
-    // A pending key binding takes priority over the clicker
     if hook.binding_tx.is_some() {
         let captured = match event.event_type {
             EventType::KeyPress(key) => key_to_string(key),
@@ -1004,7 +1919,6 @@ fn start_click_thread(config: ClickConfig) -> Option<Arc<AtomicBool>> {
 
         // let total_elapsed = start_time.elapsed().as_micros() as u64;
         // let detected_overhead_us = (total_elapsed / calibration_iterations) * 2; //presses AND releases but if I do presses as well it bugs out so.... yeah
-
 
         let device_overhead_us = 0; //(detected_overhead_us.clamp(100, 1000)/*  as f64 * 1.25*/) as u64;
 
