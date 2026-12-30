@@ -66,6 +66,10 @@ chmod +x SharpClicks-x86_64.AppImage
 
 If the AppImage won't start, install `libfuse2` (`sudo apt install libfuse2` on Debian/Ubuntu/Mint), or run it with `--appimage-extract-and-run`.
 
+Once installed, your application specifically needs input perms to function. 
+Run `sudo usermod -aG input "$USER"`, then log-out and log back in for keyboard inputs to work
+
+
 **macOS:**
 
 ```bash
