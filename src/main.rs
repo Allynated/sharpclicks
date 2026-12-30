@@ -1758,12 +1758,355 @@ fn ensure_linux_strafe_grab_started() {
     });
 }
 
+#[cfg(target_os = "windows")]
+fn vk_to_rdev_key(vk: u32) -> Option<Key> {
+    match vk {
+        0x41 => Some(Key::KeyA),
+        0x42 => Some(Key::KeyB),
+        0x43 => Some(Key::KeyC),
+        0x44 => Some(Key::KeyD),
+        0x45 => Some(Key::KeyE),
+        0x46 => Some(Key::KeyF),
+        0x47 => Some(Key::KeyG),
+        0x48 => Some(Key::KeyH),
+        0x49 => Some(Key::KeyI),
+        0x4A => Some(Key::KeyJ),
+        0x4B => Some(Key::KeyK),
+        0x4C => Some(Key::KeyL),
+        0x4D => Some(Key::KeyM),
+        0x4E => Some(Key::KeyN),
+        0x4F => Some(Key::KeyO),
+        0x50 => Some(Key::KeyP),
+        0x51 => Some(Key::KeyQ),
+        0x52 => Some(Key::KeyR),
+        0x53 => Some(Key::KeyS),
+        0x54 => Some(Key::KeyT),
+        0x55 => Some(Key::KeyU),
+        0x56 => Some(Key::KeyV),
+        0x57 => Some(Key::KeyW),
+        0x58 => Some(Key::KeyX),
+        0x59 => Some(Key::KeyY),
+        0x5A => Some(Key::KeyZ),
+        0x30 => Some(Key::Num0),
+        0x31 => Some(Key::Num1),
+        0x32 => Some(Key::Num2),
+        0x33 => Some(Key::Num3),
+        0x34 => Some(Key::Num4),
+        0x35 => Some(Key::Num5),
+        0x36 => Some(Key::Num6),
+        0x37 => Some(Key::Num7),
+        0x38 => Some(Key::Num8),
+        0x39 => Some(Key::Num9),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn rdev_to_vk(key: Key) -> Option<u16> {
+    match key {
+        Key::KeyA => Some(0x41),
+        Key::KeyB => Some(0x42),
+        Key::KeyC => Some(0x43),
+        Key::KeyD => Some(0x44),
+        Key::KeyE => Some(0x45),
+        Key::KeyF => Some(0x46),
+        Key::KeyG => Some(0x47),
+        Key::KeyH => Some(0x48),
+        Key::KeyI => Some(0x49),
+        Key::KeyJ => Some(0x4A),
+        Key::KeyK => Some(0x4B),
+        Key::KeyL => Some(0x4C),
+        Key::KeyM => Some(0x4D),
+        Key::KeyN => Some(0x4E),
+        Key::KeyO => Some(0x4F),
+        Key::KeyP => Some(0x50),
+        Key::KeyQ => Some(0x51),
+        Key::KeyR => Some(0x52),
+        Key::KeyS => Some(0x53),
+        Key::KeyT => Some(0x54),
+        Key::KeyU => Some(0x55),
+        Key::KeyV => Some(0x56),
+        Key::KeyW => Some(0x57),
+        Key::KeyX => Some(0x58),
+        Key::KeyY => Some(0x59),
+        Key::KeyZ => Some(0x5A),
+        Key::Num0 => Some(0x30),
+        Key::Num1 => Some(0x31),
+        Key::Num2 => Some(0x32),
+        Key::Num3 => Some(0x33),
+        Key::Num4 => Some(0x34),
+        Key::Num5 => Some(0x35),
+        Key::Num6 => Some(0x36),
+        Key::Num7 => Some(0x37),
+        Key::Num8 => Some(0x38),
+        Key::Num9 => Some(0x39),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn step_windows_strafe_axis(
+    is_down: bool,
+    this_state: &mut AxisSuppression,
+    opp_key: Option<Key>,
+    opp_state: &mut AxisSuppression,
+    suppress_event: &mut bool,
+    synth_opp: &mut Option<(u16, bool)>,
+) {
+    if is_down {
+        if this_state.phys_held {
+            // Auto-repeat while held: drop if this key is currently suppressed
+            if this_state.suppressed && opp_state.phys_held {
+                *suppress_event = true;
+            }
+            return;
+        }
+        let opp_held = opp_state.phys_held;
+        this_state.phys_held = true;
+        this_state.suppressed = false;
+        if opp_held {
+            opp_state.suppressed = true;
+            if let Some(vk) = opp_key.and_then(rdev_to_vk) {
+                *synth_opp = Some((vk, false)); // release opposite key
+            }
+        }
+    } else {
+        this_state.phys_held = false;
+        this_state.suppressed = false;
+        if opp_state.phys_held {
+            opp_state.suppressed = false;
+            if let Some(vk) = opp_key.and_then(rdev_to_vk) {
+                *synth_opp = Some((vk, true)); // reassert opposite key
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn ensure_windows_strafe_hook_started() {
+    static HOOK_ONCE: Once = Once::new();
+    HOOK_ONCE.call_once(|| {
+        thread::spawn(|| unsafe {
+            use std::ffi::c_void;
+
+            const WH_KEYBOARD_LL: i32 = 13;
+            const WM_KEYDOWN: usize = 0x0100;
+            const WM_KEYUP: usize = 0x0101;
+            const WM_SYSKEYDOWN: usize = 0x0104;
+            const WM_SYSKEYUP: usize = 0x0105;
+            const INPUT_KEYBOARD: u32 = 1;
+            const KEYEVENTF_KEYUP: u32 = 0x0002;
+            const STRAFE_TAG: usize = 0x5348_5250; // "SHRP"
+
+            #[repr(C)]
+            struct KbdLlHookStruct {
+                vk_code: u32,
+                scan_code: u32,
+                flags: u32,
+                time: u32,
+                dw_extra_info: usize,
+            }
+
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            struct MouseInput {
+                dx: i32,
+                dy: i32,
+                mouse_data: u32,
+                dw_flags: u32,
+                time: u32,
+                dw_extra_info: usize,
+            }
+
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            struct KeybdInput {
+                w_vk: u16,
+                w_scan: u16,
+                dw_flags: u32,
+                time: u32,
+                dw_extra_info: usize,
+            }
+
+            #[repr(C)]
+            union InputUnion {
+                mi: MouseInput,
+                ki: KeybdInput,
+            }
+
+            #[repr(C)]
+            struct Input {
+                r#type: u32,
+                u: InputUnion,
+            }
+
+            #[repr(C)]
+            struct Msg {
+                hwnd: *mut c_void,
+                message: u32,
+                w_param: usize,
+                l_param: isize,
+                time: u32,
+                pt_x: i32,
+                pt_y: i32,
+            }
+
+            type HookProc =
+                unsafe extern "system" fn(code: i32, w_param: usize, l_param: isize) -> isize;
+
+            #[link(name = "user32")]
+            unsafe extern "system" {
+                fn SetWindowsHookExW(
+                    id_hook: i32,
+                    lpfn: HookProc,
+                    hmod: *mut c_void,
+                    dw_thread_id: u32,
+                ) -> *mut c_void;
+                fn CallNextHookEx(
+                    hhk: *mut c_void,
+                    n_code: i32,
+                    w_param: usize,
+                    l_param: isize,
+                ) -> isize;
+                fn GetMessageW(
+                    lp_msg: *mut Msg,
+                    h_wnd: *mut c_void,
+                    w_msg_filter_min: u32,
+                    w_msg_filter_max: u32,
+                ) -> i32;
+                fn TranslateMessage(lp_msg: *const Msg) -> i32;
+                fn DispatchMessageW(lp_msg: *const Msg) -> isize;
+                fn SendInput(c_inputs: u32, p_inputs: *const Input, cb_size: i32) -> u32;
+                fn MapVirtualKeyW(u_code: u32, u_map_type: u32) -> u32;
+            }
+
+            unsafe fn send_win_key(vk: u16, key_down: bool) {
+                let scan = MapVirtualKeyW(vk as u32, 0) as u16;
+                let input = Input {
+                    r#type: INPUT_KEYBOARD,
+                    u: InputUnion {
+                        ki: KeybdInput {
+                            w_vk: vk,
+                            w_scan: scan,
+                            dw_flags: if key_down { 0 } else { KEYEVENTF_KEYUP },
+                            time: 0,
+                            dw_extra_info: STRAFE_TAG,
+                        },
+                    },
+                };
+                SendInput(1, &input, std::mem::size_of::<Input>() as i32);
+            }
+
+            unsafe extern "system" fn ll_keyboard_proc(
+                code: i32,
+                w_param: usize,
+                l_param: isize,
+            ) -> isize {
+                if code >= 0 && l_param != 0 {
+                    let kb = &*(l_param as *const KbdLlHookStruct);
+
+                    // Ignore our own synthetic events
+                    if kb.dw_extra_info == STRAFE_TAG {
+                        return CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param);
+                    }
+
+                    let is_down = w_param == WM_KEYDOWN || w_param == WM_SYSKEYDOWN;
+                    let is_up = w_param == WM_KEYUP || w_param == WM_SYSKEYUP;
+
+                    if (is_down || is_up) && let Some(rdev_key) = vk_to_rdev_key(kb.vk_code) {
+                        let mut suppress_event = false;
+                        let mut synth_opp: Option<(u16, bool)> = None;
+
+                        {
+                            let mut s = STRAFE_ASSIST.lock().unwrap_or_else(|p| p.into_inner());
+                            if s.enabled {
+                                let StrafeAssistRuntime {
+                                    front,
+                                    back,
+                                    left,
+                                    right,
+                                    front_state,
+                                    back_state,
+                                    left_state,
+                                    right_state,
+                                    ..
+                                } = &mut *s;
+
+                                if Some(rdev_key) == *front {
+                                    step_windows_strafe_axis(
+                                        is_down,
+                                        front_state,
+                                        *back,
+                                        back_state,
+                                        &mut suppress_event,
+                                        &mut synth_opp,
+                                    );
+                                } else if Some(rdev_key) == *back {
+                                    step_windows_strafe_axis(
+                                        is_down,
+                                        back_state,
+                                        *front,
+                                        front_state,
+                                        &mut suppress_event,
+                                        &mut synth_opp,
+                                    );
+                                } else if Some(rdev_key) == *left {
+                                    step_windows_strafe_axis(
+                                        is_down,
+                                        left_state,
+                                        *right,
+                                        right_state,
+                                        &mut suppress_event,
+                                        &mut synth_opp,
+                                    );
+                                } else if Some(rdev_key) == *right {
+                                    step_windows_strafe_axis(
+                                        is_down,
+                                        right_state,
+                                        *left,
+                                        left_state,
+                                        &mut suppress_event,
+                                        &mut synth_opp,
+                                    );
+                                }
+                            }
+                        }
+
+                        if let Some((opp_vk, opp_down)) = synth_opp {
+                            send_win_key(opp_vk, opp_down);
+                        }
+                        if suppress_event {
+                            return 1;
+                        }
+                    }
+                }
+
+                CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param)
+            }
+
+            let hook = SetWindowsHookExW(WH_KEYBOARD_LL, ll_keyboard_proc, std::ptr::null_mut(), 0);
+            if hook.is_null() {
+                eprintln!("Strafing Assist (Windows): failed to install WH_KEYBOARD_LL hook");
+                return;
+            }
+
+            let mut msg = std::mem::zeroed::<Msg>();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        });
+    });
+}
+
 fn sync_strafe_assist(state: &GeneratedState) {
     ensure_hook_started();
     #[cfg(target_os = "macos")]
     ensure_macos_strafe_tap_started();
     #[cfg(target_os = "linux")]
     ensure_linux_strafe_grab_started();
+    #[cfg(target_os = "windows")]
+    ensure_windows_strafe_hook_started();
 
     let mut s = STRAFE_ASSIST.lock().unwrap_or_else(|p| p.into_inner());
     s.enabled = state.strafe_assist_enabled;
