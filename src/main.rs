@@ -1469,10 +1469,301 @@ fn ensure_macos_strafe_tap_started() {
     });
 }
 
+#[cfg(target_os = "linux")]
+fn rdev_to_evdev_key(key: Key) -> Option<evdev::KeyCode> {
+    use evdev::KeyCode as K;
+    match key {
+        Key::KeyA => Some(K::KEY_A),
+        Key::KeyB => Some(K::KEY_B),
+        Key::KeyC => Some(K::KEY_C),
+        Key::KeyD => Some(K::KEY_D),
+        Key::KeyE => Some(K::KEY_E),
+        Key::KeyF => Some(K::KEY_F),
+        Key::KeyG => Some(K::KEY_G),
+        Key::KeyH => Some(K::KEY_H),
+        Key::KeyI => Some(K::KEY_I),
+        Key::KeyJ => Some(K::KEY_J),
+        Key::KeyK => Some(K::KEY_K),
+        Key::KeyL => Some(K::KEY_L),
+        Key::KeyM => Some(K::KEY_M),
+        Key::KeyN => Some(K::KEY_N),
+        Key::KeyO => Some(K::KEY_O),
+        Key::KeyP => Some(K::KEY_P),
+        Key::KeyQ => Some(K::KEY_Q),
+        Key::KeyR => Some(K::KEY_R),
+        Key::KeyS => Some(K::KEY_S),
+        Key::KeyT => Some(K::KEY_T),
+        Key::KeyU => Some(K::KEY_U),
+        Key::KeyV => Some(K::KEY_V),
+        Key::KeyW => Some(K::KEY_W),
+        Key::KeyX => Some(K::KEY_X),
+        Key::KeyY => Some(K::KEY_Y),
+        Key::KeyZ => Some(K::KEY_Z),
+        Key::Num0 => Some(K::KEY_0),
+        Key::Num1 => Some(K::KEY_1),
+        Key::Num2 => Some(K::KEY_2),
+        Key::Num3 => Some(K::KEY_3),
+        Key::Num4 => Some(K::KEY_4),
+        Key::Num5 => Some(K::KEY_5),
+        Key::Num6 => Some(K::KEY_6),
+        Key::Num7 => Some(K::KEY_7),
+        Key::Num8 => Some(K::KEY_8),
+        Key::Num9 => Some(K::KEY_9),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn evdev_to_rdev_key(code: evdev::KeyCode) -> Option<Key> {
+    use evdev::KeyCode as K;
+    match code {
+        K::KEY_A => Some(Key::KeyA),
+        K::KEY_B => Some(Key::KeyB),
+        K::KEY_C => Some(Key::KeyC),
+        K::KEY_D => Some(Key::KeyD),
+        K::KEY_E => Some(Key::KeyE),
+        K::KEY_F => Some(Key::KeyF),
+        K::KEY_G => Some(Key::KeyG),
+        K::KEY_H => Some(Key::KeyH),
+        K::KEY_I => Some(Key::KeyI),
+        K::KEY_J => Some(Key::KeyJ),
+        K::KEY_K => Some(Key::KeyK),
+        K::KEY_L => Some(Key::KeyL),
+        K::KEY_M => Some(Key::KeyM),
+        K::KEY_N => Some(Key::KeyN),
+        K::KEY_O => Some(Key::KeyO),
+        K::KEY_P => Some(Key::KeyP),
+        K::KEY_Q => Some(Key::KeyQ),
+        K::KEY_R => Some(Key::KeyR),
+        K::KEY_S => Some(Key::KeyS),
+        K::KEY_T => Some(Key::KeyT),
+        K::KEY_U => Some(Key::KeyU),
+        K::KEY_V => Some(Key::KeyV),
+        K::KEY_W => Some(Key::KeyW),
+        K::KEY_X => Some(Key::KeyX),
+        K::KEY_Y => Some(Key::KeyY),
+        K::KEY_Z => Some(Key::KeyZ),
+        K::KEY_0 => Some(Key::Num0),
+        K::KEY_1 => Some(Key::Num1),
+        K::KEY_2 => Some(Key::Num2),
+        K::KEY_3 => Some(Key::Num3),
+        K::KEY_4 => Some(Key::Num4),
+        K::KEY_5 => Some(Key::Num5),
+        K::KEY_6 => Some(Key::Num6),
+        K::KEY_7 => Some(Key::Num7),
+        K::KEY_8 => Some(Key::Num8),
+        K::KEY_9 => Some(Key::Num9),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn find_physical_keyboard() -> Option<evdev::Device> {
+    for (_path, dev) in evdev::enumerate() {
+        let name = dev.name().unwrap_or("");
+        if name == "SharpClicks-Virtual-Kbd" {
+            continue;
+        }
+        let Some(keys) = dev.supported_keys() else {
+            continue;
+        };
+        if keys.contains(evdev::KeyCode::KEY_W)
+            && keys.contains(evdev::KeyCode::KEY_A)
+            && keys.contains(evdev::KeyCode::KEY_S)
+            && keys.contains(evdev::KeyCode::KEY_D)
+        {
+            return Some(dev);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn step_strafe_axis(
+    value: i32,
+    this_state: &mut AxisSuppression,
+    opp_key: Option<Key>,
+    opp_state: &mut AxisSuppression,
+    forward: &mut bool,
+    synth_opp: &mut Option<(evdev::KeyCode, i32)>,
+) {
+    match value {
+        1 => {
+            let opp_held = opp_state.phys_held;
+            this_state.phys_held = true;
+            this_state.suppressed = false;
+            if opp_held {
+                opp_state.suppressed = true;
+                if let Some(ok) = opp_key.and_then(rdev_to_evdev_key) {
+                    *synth_opp = Some((ok, 0));
+                }
+            }
+        }
+        2 => {
+            if this_state.suppressed && opp_state.phys_held {
+                *forward = false;
+            }
+        }
+        0 => {
+            this_state.phys_held = false;
+            this_state.suppressed = false;
+            if opp_state.phys_held {
+                opp_state.suppressed = false;
+                if let Some(ok) = opp_key.and_then(rdev_to_evdev_key) {
+                    *synth_opp = Some((ok, 1));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn ensure_linux_strafe_grab_started() {
+    static GRAB_ONCE: Once = Once::new();
+    GRAB_ONCE.call_once(|| {
+        thread::spawn(|| {
+            use evdev::uinput::VirtualDeviceBuilder;
+            use evdev::{EventSummary, InputEvent, KeyCode};
+
+            let Some(mut dev) = find_physical_keyboard() else {
+                eprintln!("Strafing Assist (Linux): no physical keyboard found in /dev/input");
+                return;
+            };
+
+            let keys = match dev.supported_keys() {
+                Some(k) => k.clone(),
+                None => {
+                    eprintln!("Strafing Assist (Linux): keyboard has no supported_keys");
+                    return;
+                }
+            };
+
+            let mut virt = match VirtualDeviceBuilder::new()
+                .and_then(|b| {
+                    Ok(b.name("SharpClicks-Virtual-Kbd")
+                        .with_keys(&keys)?)
+                })
+                .and_then(|b| b.build())
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    eprintln!("Strafing Assist (Linux): failed to create uinput device: {err}");
+                    return;
+                }
+            };
+
+            if let Err(err) = dev.grab() {
+                eprintln!("Strafing Assist (Linux): failed to grab keyboard: {err}");
+                return;
+            }
+
+            let emit_key = |virt: &mut evdev::uinput::VirtualDevice, code: KeyCode, value: i32| {
+                let ev = InputEvent::new(evdev::EventType::KEY.0, code.code(), value);
+                let _ = virt.emit(&[ev]);
+            };
+
+            loop {
+                let events = match dev.fetch_events() {
+                    Ok(evs) => evs.collect::<Vec<_>>(),
+                    Err(err) => {
+                        eprintln!("Strafing Assist (Linux): fetch_events error: {err}");
+                        break;
+                    }
+                };
+
+                for ev in events {
+                    match ev.destructure() {
+                        EventSummary::Key(_, code, value) => {
+                            let Some(rdev_key) = evdev_to_rdev_key(code) else {
+                                let _ = virt.emit(&[ev]);
+                                continue;
+                            };
+
+                            // 0 = up, 1 = down, 2 = repeat
+                            let mut forward = true;
+                            let mut synth_opp: Option<(KeyCode, i32)> = None;
+
+                            {
+                                let mut s = STRAFE_ASSIST.lock().unwrap_or_else(|p| p.into_inner());
+                                if s.enabled {
+                                    let StrafeAssistRuntime {
+                                        front,
+                                        back,
+                                        left,
+                                        right,
+                                        front_state,
+                                        back_state,
+                                        left_state,
+                                        right_state,
+                                        ..
+                                    } = &mut *s;
+
+                                    if Some(rdev_key) == *front {
+                                        step_strafe_axis(
+                                            value,
+                                            front_state,
+                                            *back,
+                                            back_state,
+                                            &mut forward,
+                                            &mut synth_opp,
+                                        );
+                                    } else if Some(rdev_key) == *back {
+                                        step_strafe_axis(
+                                            value,
+                                            back_state,
+                                            *front,
+                                            front_state,
+                                            &mut forward,
+                                            &mut synth_opp,
+                                        );
+                                    } else if Some(rdev_key) == *left {
+                                        step_strafe_axis(
+                                            value,
+                                            left_state,
+                                            *right,
+                                            right_state,
+                                            &mut forward,
+                                            &mut synth_opp,
+                                        );
+                                    } else if Some(rdev_key) == *right {
+                                        step_strafe_axis(
+                                            value,
+                                            right_state,
+                                            *left,
+                                            left_state,
+                                            &mut forward,
+                                            &mut synth_opp,
+                                        );
+                                    }
+                                }
+                            }
+
+                            if let Some((opp_code, opp_val)) = synth_opp {
+                                emit_key(&mut virt, opp_code, opp_val);
+                            }
+                            if forward {
+                                let _ = virt.emit(&[ev]);
+                            }
+                        }
+                        _ => {
+                            let _ = virt.emit(&[ev]);
+                        }
+                    }
+                }
+            }
+
+            let _ = dev.ungrab();
+        });
+    });
+}
+
 fn sync_strafe_assist(state: &GeneratedState) {
     ensure_hook_started();
     #[cfg(target_os = "macos")]
     ensure_macos_strafe_tap_started();
+    #[cfg(target_os = "linux")]
+    ensure_linux_strafe_grab_started();
 
     let mut s = STRAFE_ASSIST.lock().unwrap_or_else(|p| p.into_inner());
     s.enabled = state.strafe_assist_enabled;

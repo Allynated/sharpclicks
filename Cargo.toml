@@ -15,6 +15,8 @@ directories = "6.0.0"
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.24"
 core-foundation = "0.10"
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = "0.13"
 
 [package.metadata.packager]
 product-name = "sharpclicks"
