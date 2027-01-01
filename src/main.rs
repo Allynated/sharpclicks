@@ -134,9 +134,25 @@ struct UiHandles {
     input_btn: Button,
     save_name_input: Input,
     run_btn: Button,
+    held_lbl: Frame,
+    released_lbl: Frame,
+    loop_lbl: Frame,
 }
 
 impl UiHandles {
+    fn update_timing_labels(&mut self, cps: f32, cdc: f32) {
+        let timing = click_timing_from_cps_cdc(cps, cdc, 0);
+        let hold_ms = timing.hold_us as f64 / 1000.0;
+        let release_ms = timing.release_us as f64 / 1000.0;
+        let total_ms = (timing.hold_us + timing.release_us) as f64 / 1000.0;
+
+        self.held_lbl.set_label(&format!("Held: {:.3} ms", hold_ms));
+        self.released_lbl
+            .set_label(&format!("Released: {:.3} ms", release_ms));
+        self.loop_lbl
+            .set_label(&format!("Loop Time: {:.3} ms", total_ms));
+    }
+
     fn sync_from_state(&mut self, state: &GeneratedState) {
         self.cps_input.set_value(&format!("{:.3}", state.cps));
         self.cdc_input.set_value(&format!("{:.3}", state.cdc));
@@ -155,6 +171,7 @@ impl UiHandles {
         self.save_name_input.set_value(&state.save_name);
         self.run_btn
             .set_label(if state.is_running { "Stop" } else { "Run" });
+        self.update_timing_labels(state.cps, state.cdc);
     }
 }
 
@@ -324,7 +341,7 @@ fn main() {
 
     let state = Rc::new(RefCell::new(GeneratedState::default()));
 
-    let clicker_group = make_section_box(8, 8, 280, 250, "Clicker");
+    let clicker_group = make_section_box(8, 8, 280, 295, "Clicker");
     let mut output_btn = Button::new(25, 50, 250, 112, "LEFT_MOUSE");
 
     let mode_group = Group::new(14, 178, 66, 56, None);
@@ -344,10 +361,20 @@ fn main() {
     let mut cdc_input = FloatInput::new(220, 206, 62, 20, None);
     cdc_input.set_value("42.000");
     cdc_input.set_trigger(CallbackTrigger::Changed);
+
+    let mut held_lbl = Frame::new(18, 236, 260, 18, "");
+    let mut released_lbl = Frame::new(18, 254, 260, 18, "");
+    let mut loop_lbl = Frame::new(18, 272, 260, 18, "");
+    for lbl in [&mut held_lbl, &mut released_lbl, &mut loop_lbl] {
+        lbl.set_align(Align::Left | Align::Inside);
+        // FlatBox with panel bg prevents old text from ghosting when updated
+        lbl.set_frame(FrameType::FlatBox);
+        lbl.set_color(Color::from_rgb(27, 27, 27));
+    }
     clicker_group.end();
 
-    let input_group = make_section_box(8, 257, 280, 255, "Input");
-    let mut input_btn = Button::new(25, 340, 250, 112, "F6");
+    let input_group = make_section_box(8, 302, 280, 210, "Input");
+    let mut input_btn = Button::new(25, 365, 250, 112, "F6");
     input_group.end();
 
     let profiles_group = make_section_box(287, 8, 300, 350, "Profiles");
@@ -447,7 +474,7 @@ fn main() {
 
     wind.end();
 
-    let handles = UiHandles {
+    let mut handles = UiHandles {
         cps_input: cps_input.clone(),
         cdc_input: cdc_input.clone(),
         hold_radio: hold_radio.clone(),
@@ -456,25 +483,37 @@ fn main() {
         input_btn: input_btn.clone(),
         save_name_input: save_name_input.clone(),
         run_btn: run_btn.clone(),
+        held_lbl: held_lbl.clone(),
+        released_lbl: released_lbl.clone(),
+        loop_lbl: loop_lbl.clone(),
     };
+    {
+        let s = state.borrow();
+        handles.update_timing_labels(s.cps, s.cdc);
+    }
 
-    // -------------------------------------------------------------------------
-    // Callbacks
-    // -------------------------------------------------------------------------
+    //callbacks
+
     {
         let state = Rc::clone(&state);
+        let mut handles = handles.clone();
         cps_input.set_callback(move |inp| {
             if let Ok(v) = inp.value().parse::<f32>() {
-                state.borrow_mut().cps = v.clamp(0.0, 1000.0);
+                let mut s = state.borrow_mut();
+                s.cps = v.clamp(0.0, 1000.0);
+                handles.update_timing_labels(s.cps, s.cdc);
             }
         });
     }
 
     {
         let state = Rc::clone(&state);
+        let mut handles = handles.clone();
         cdc_input.set_callback(move |inp| {
             if let Ok(v) = inp.value().parse::<f32>() {
-                state.borrow_mut().cdc = v.clamp(0.0, 100.0);
+                let mut s = state.borrow_mut();
+                s.cdc = v.clamp(0.0, 100.0);
+                handles.update_timing_labels(s.cps, s.cdc);
             }
         });
     }
