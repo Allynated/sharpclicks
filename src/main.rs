@@ -68,16 +68,53 @@ struct GeneratedState {
     precision_press_key: String,
     precision_return_key: String,
     precision_delay_ms: f32,
+    precision_wait_ms: f32,
+    precision_mode: usize, // 0 = Hold, 1 = Toggle, 2 = Tap
     profiles_dirty: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
 struct ProfileData {
     cps: f32,
     cdc: f32,
     input: String,
     output: String,
     click_mode: usize,
+    strafe_assist_enabled: bool,
+    strafe_front_key: String,
+    strafe_back_key: String,
+    strafe_left_key: String,
+    strafe_right_key: String,
+    precision_switch_enabled: bool,
+    precision_press_key: String,
+    precision_return_key: String,
+    precision_delay_ms: f32,
+    precision_wait_ms: f32,
+    precision_mode: usize,
+}
+
+impl Default for ProfileData {
+    fn default() -> Self {
+        Self {
+            cps: 12.000,
+            cdc: 42.000,
+            input: "F6".to_owned(),
+            output: "LEFT_MOUSE".to_owned(),
+            click_mode: 0,
+            strafe_assist_enabled: false,
+            strafe_front_key: "W".to_owned(),
+            strafe_back_key: "S".to_owned(),
+            strafe_left_key: "A".to_owned(),
+            strafe_right_key: "D".to_owned(),
+            precision_switch_enabled: false,
+            precision_press_key: "4".to_owned(),
+            precision_return_key: "1".to_owned(),
+            precision_delay_ms: 150.0,
+            precision_wait_ms: 150.0,
+            precision_mode: 2,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -119,6 +156,8 @@ impl Default for GeneratedState {
             precision_press_key: "4".to_owned(),
             precision_return_key: "1".to_owned(),
             precision_delay_ms: 150.0,
+            precision_wait_ms: 150.0,
+            precision_mode: 2, //tap is default... idk if this is what they want tho
             profiles_dirty: false,
         }
     }
@@ -130,6 +169,9 @@ struct UiHandles {
     cdc_input: FloatInput,
     hold_radio: RadioRoundButton,
     toggle_radio: RadioRoundButton,
+    precision_hold_radio: RadioRoundButton,
+    precision_toggle_radio: RadioRoundButton,
+    precision_tap_radio: RadioRoundButton,
     output_btn: Button,
     input_btn: Button,
     save_name_input: Input,
@@ -137,6 +179,16 @@ struct UiHandles {
     held_lbl: Frame,
     released_lbl: Frame,
     loop_lbl: Frame,
+    strafe_check: CheckButton,
+    strafe_front_input: Input,
+    strafe_back_input: Input,
+    strafe_left_input: Input,
+    strafe_right_input: Input,
+    precision_check: CheckButton,
+    precision_press_input: Input,
+    precision_return_input: Input,
+    precision_delay_input: FloatInput,
+    precision_wait_input: FloatInput,
 }
 
 impl UiHandles {
@@ -171,7 +223,28 @@ impl UiHandles {
         self.save_name_input.set_value(&state.save_name);
         self.run_btn
             .set_label(if state.is_running { "Stop" } else { "Run" });
+        self.strafe_check.set_checked(state.strafe_assist_enabled);
+        self.strafe_front_input.set_value(&state.strafe_front_key);
+        self.strafe_back_input.set_value(&state.strafe_back_key);
+        self.strafe_left_input.set_value(&state.strafe_left_key);
+        self.strafe_right_input.set_value(&state.strafe_right_key);
+        self.precision_check
+            .set_checked(state.precision_switch_enabled);
+        self.precision_press_input
+            .set_value(&state.precision_press_key);
+        self.precision_return_input
+            .set_value(&state.precision_return_key);
+        self.precision_delay_input
+            .set_value(&format!("{}", state.precision_delay_ms));
+        self.precision_wait_input
+            .set_value(&format!("{}", state.precision_wait_ms));
         self.update_timing_labels(state.cps, state.cdc);
+        self.precision_hold_radio
+            .set_value(state.precision_mode == 0);
+        self.precision_toggle_radio
+            .set_value(state.precision_mode == 1);
+        self.precision_tap_radio
+            .set_value(state.precision_mode == 2);
     }
 }
 
@@ -231,6 +304,70 @@ fn style_checkbox(cb: &mut CheckButton) {
             b.h(),
             Align::Left | Align::Inside,
         );
+    });
+}
+
+fn style_radio_left(rb: &mut RadioRoundButton) {
+    rb.draw(|b| {
+        // Erase FLTK's default radio button
+        fltk::draw::draw_rect_fill(b.x(), b.y(), b.w(), b.h(), Color::from_rgb(27, 27, 27));
+
+        let cx = b.x() + 2;
+        let cy = b.y() + (b.h() - 14) / 2;
+
+        // Flat gray circle on the left
+        fltk::draw::set_draw_color(Color::from_rgb(58, 58, 58));
+        fltk::draw::draw_pie(cx, cy, 14, 14, 0.0, 360.0);
+
+        // Center dot when selected
+        if b.is_toggled() {
+            fltk::draw::set_draw_color(Color::from_rgb(210, 210, 210));
+            fltk::draw::draw_pie(cx + 4, cy + 4, 6, 6, 0.0, 360.0);
+        }
+
+        // Label on the right
+        fltk::draw::set_draw_color(Color::from_rgb(155, 155, 155));
+        fltk::draw::set_font(Font::Helvetica, 12);
+        fltk::draw::draw_text2(
+            &b.label(),
+            cx + 20,
+            b.y(),
+            b.w() - 22,
+            b.h(),
+            Align::Left | Align::Inside,
+        );
+    });
+}
+
+fn style_radio_right(rb: &mut RadioRoundButton) {
+    rb.draw(|b| {
+        // Erase FLTK's default radio button
+        fltk::draw::draw_rect_fill(b.x(), b.y(), b.w(), b.h(), Color::from_rgb(27, 27, 27));
+
+        let cx = b.x() + b.w() - 16;
+        let cy = b.y() + (b.h() - 14) / 2;
+
+        // Label on the left, right-aligned next to the circle
+        fltk::draw::set_draw_color(Color::from_rgb(155, 155, 155));
+        fltk::draw::set_font(Font::Helvetica, 12);
+        fltk::draw::draw_text2(
+            &b.label(),
+            b.x(),
+            b.y(),
+            b.w() - 22,
+            b.h(),
+            Align::Right | Align::Inside,
+        );
+
+        // Flat gray circle on the right
+        fltk::draw::set_draw_color(Color::from_rgb(58, 58, 58));
+        fltk::draw::draw_pie(cx, cy, 14, 14, 0.0, 360.0);
+
+        // Center dot when selected
+        if b.is_toggled() {
+            fltk::draw::set_draw_color(Color::from_rgb(210, 210, 210));
+            fltk::draw::draw_pie(cx + 4, cy + 4, 6, 6, 0.0, 360.0);
+        }
     });
 }
 
@@ -441,18 +578,37 @@ fn main() {
     precision_return_input.set_value("1");
     precision_return_input.set_trigger(CallbackTrigger::Changed);
 
-    let mut delay_lbl = Frame::new(596, 363, 65, 20, "Delay (ms)");
-    delay_lbl.set_align(Align::Left | Align::Inside);
-    let mut precision_delay_input = FloatInput::new(664, 363, 48, 20, None);
+    let mut switch_delay_lbl = Frame::new(596, 363, 100, 20, "Switch Delay (ms)");
+    switch_delay_lbl.set_align(Align::Left | Align::Inside);
+    let mut precision_delay_input = FloatInput::new(700, 363, 48, 20, None);
     precision_delay_input.set_value("150");
     precision_delay_input.set_trigger(CallbackTrigger::Changed);
+
+    let mut wait_lbl = Frame::new(596, 387, 100, 20, "Wait (ms)");
+    wait_lbl.set_align(Align::Left | Align::Inside);
+    let mut precision_wait_input = FloatInput::new(664, 387, 48, 20, None);
+    precision_wait_input.set_value("150");
+    precision_wait_input.set_trigger(CallbackTrigger::Changed);
+
+    let precision_mode_group = Group::new(800, 283, 74, 72, None);
+    let mut precision_hold_radio = RadioRoundButton::new(802, 285, 70, 20, "Hold");
+    let mut precision_toggle_radio = RadioRoundButton::new(802, 307, 70, 20, "Toggle");
+    let mut precision_tap_radio = RadioRoundButton::new(802, 329, 70, 20, "Tap");
+    precision_tap_radio.set_value(true);
+    precision_mode_group.end();
+
     precision_group.end();
 
     for btn in [&mut output_btn, &mut input_btn, &mut save_btn, &mut run_btn] {
         style_button(btn);
     }
 
-    for inp in [&mut cps_input, &mut cdc_input, &mut precision_delay_input] {
+    for inp in [
+        &mut cps_input,
+        &mut cdc_input,
+        &mut precision_delay_input,
+        &mut precision_wait_input,
+    ] {
         style_number_input(inp);
     }
 
@@ -472,6 +628,18 @@ fn main() {
         style_checkbox(cb);
     }
 
+    for rb in [&mut hold_radio, &mut toggle_radio] {
+        style_radio_left(rb);
+    }
+
+    for rb in [
+        &mut precision_hold_radio,
+        &mut precision_toggle_radio,
+        &mut precision_tap_radio,
+    ] {
+        style_radio_right(rb);
+    }
+
     wind.end();
 
     let mut handles = UiHandles {
@@ -486,6 +654,19 @@ fn main() {
         held_lbl: held_lbl.clone(),
         released_lbl: released_lbl.clone(),
         loop_lbl: loop_lbl.clone(),
+        strafe_check: strafe_check.clone(),
+        strafe_front_input: strafe_front_input.clone(),
+        strafe_back_input: strafe_back_input.clone(),
+        strafe_left_input: strafe_left_input.clone(),
+        strafe_right_input: strafe_right_input.clone(),
+        precision_check: precision_check.clone(),
+        precision_press_input: precision_press_input.clone(),
+        precision_return_input: precision_return_input.clone(),
+        precision_delay_input: precision_delay_input.clone(),
+        precision_wait_input: precision_wait_input.clone(),
+        precision_hold_radio: precision_hold_radio.clone(),
+        precision_toggle_radio: precision_toggle_radio.clone(),
+        precision_tap_radio: precision_tap_radio.clone(),
     };
     {
         let s = state.borrow();
@@ -520,15 +701,33 @@ fn main() {
 
     {
         let state = Rc::clone(&state);
+        let mut handles = handles.clone();
         hold_radio.set_callback(move |_| {
-            state.borrow_mut().click_mode = 0;
+            let mut s = state.borrow_mut();
+            s.click_mode = 0;
+            if s.precision_mode != 2 {
+                s.precision_mode = 0;
+                handles.precision_hold_radio.set_value(true);
+                handles.precision_toggle_radio.set_value(false);
+                handles.precision_tap_radio.set_value(false);
+                sync_precision_switch(&s);
+            }
         });
     }
 
     {
         let state = Rc::clone(&state);
+        let mut handles = handles.clone();
         toggle_radio.set_callback(move |_| {
-            state.borrow_mut().click_mode = 1;
+            let mut s = state.borrow_mut();
+            s.click_mode = 1;
+            if s.precision_mode != 2 {
+                s.precision_mode = 1;
+                handles.precision_hold_radio.set_value(false);
+                handles.precision_toggle_radio.set_value(true);
+                handles.precision_tap_radio.set_value(false);
+                sync_precision_switch(&s);
+            }
         });
     }
 
@@ -702,9 +901,51 @@ fn main() {
         precision_delay_input.set_callback(move |inp| {
             let mut s = state.borrow_mut();
             if let Ok(v) = inp.value().parse::<f32>() {
-                s.precision_delay_ms = v.clamp(0.0, 5000.0);
+                s.precision_delay_ms = v.clamp(10.0, 5000.0);
                 sync_precision_switch(&s);
             }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        precision_wait_input.set_callback(move |inp| {
+            let mut s = state.borrow_mut();
+            if let Ok(v) = inp.value().parse::<f32>() {
+                s.precision_wait_ms = v.clamp(10.0, 5000.0);
+                sync_precision_switch(&s);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let mut handles = handles.clone();
+        precision_hold_radio.set_callback(move |_| {
+            let mut s = state.borrow_mut();
+            s.precision_mode = 0;
+            s.click_mode = 0;
+            handles.hold_radio.set_value(true);
+            handles.toggle_radio.set_value(false);
+            sync_precision_switch(&s);
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let mut handles = handles.clone();
+        precision_toggle_radio.set_callback(move |_| {
+            let mut s = state.borrow_mut();
+            s.precision_mode = 1;
+            s.click_mode = 1;
+            handles.hold_radio.set_value(false);
+            handles.toggle_radio.set_value(true);
+            sync_precision_switch(&s);
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        precision_tap_radio.set_callback(move |_| {
+            let mut s = state.borrow_mut();
+            s.precision_mode = 2;
+            sync_precision_switch(&s);
         });
     }
 
@@ -727,6 +968,7 @@ fn main() {
                 if let Some(rx) = &s.binding_input_rx {
                     if let Ok(key_name) = rx.try_recv() {
                         s.input = key_name;
+                        sync_precision_switch(&s);
                         s.binding_input = false;
                         s.binding_input_rx = None;
                         handles.sync_from_state(&s);
@@ -929,7 +1171,22 @@ fn load_profile(state: &mut GeneratedState, profile_name: &str) -> Result<(), St
     state.input = profile_data.input;
     state.output = profile_data.output;
     state.click_mode = profile_data.click_mode;
+    state.strafe_assist_enabled = profile_data.strafe_assist_enabled;
+    state.strafe_front_key = profile_data.strafe_front_key;
+    state.strafe_back_key = profile_data.strafe_back_key;
+    state.strafe_left_key = profile_data.strafe_left_key;
+    state.strafe_right_key = profile_data.strafe_right_key;
+    state.precision_switch_enabled = profile_data.precision_switch_enabled;
+    state.precision_press_key = profile_data.precision_press_key;
+    state.precision_return_key = profile_data.precision_return_key;
+    state.precision_delay_ms = profile_data.precision_delay_ms.clamp(10.0, 5000.0);
+    state.precision_wait_ms = profile_data.precision_wait_ms.clamp(10.0, 5000.0);
+    state.precision_mode = profile_data.precision_mode;
+    if state.precision_mode != 2 {
+        state.precision_mode = state.click_mode;
+    }
     sync_strafe_assist(state);
+    sync_precision_switch(state);
     state.save_name = clean_name.to_string();
 
     Ok(())
@@ -948,6 +1205,17 @@ fn save_profile(state: &GeneratedState) -> Result<(), String> {
         input: state.input.clone(),
         output: state.output.clone(),
         click_mode: state.click_mode,
+        strafe_assist_enabled: state.strafe_assist_enabled,
+        strafe_front_key: state.strafe_front_key.clone(),
+        strafe_back_key: state.strafe_back_key.clone(),
+        strafe_left_key: state.strafe_left_key.clone(),
+        strafe_right_key: state.strafe_right_key.clone(),
+        precision_switch_enabled: state.precision_switch_enabled,
+        precision_press_key: state.precision_press_key.clone(),
+        precision_return_key: state.precision_return_key.clone(),
+        precision_delay_ms: state.precision_delay_ms,
+        precision_wait_ms: state.precision_wait_ms,
+        precision_mode: state.precision_mode,
     };
 
     let json = serde_json::to_string_pretty(&profile_data)
@@ -1499,7 +1767,7 @@ fn ensure_macos_strafe_tap_started() {
                             {
                                 let mut p =
                                     PRECISION_SWITCH.lock().unwrap_or_else(|e| e.into_inner());
-                                if p.enabled && p.press_key == Some(k) {
+                                if p.enabled && p.mode == 2 && p.press_key == Some(k) {
                                     p.pending_return_at = Some(
                                         Instant::now()
                                             + Duration::from_millis(p.delay_ms.max(0.0) as u64),
@@ -2231,17 +2499,29 @@ fn sync_strafe_assist(state: &GeneratedState) {
 
 struct PrecisionSwitchRuntime {
     enabled: bool,
+    mode: usize, // 0 = Hold, 1 = Toggle, 2 = Tap
     press_key: Option<Key>,
     return_key: Option<Key>,
     delay_ms: f32,
+    wait_ms: f32,
+    trigger_key: Option<Key>,
+    trigger_input: String,
+    trigger_held: bool,
+    loop_active: bool,
     pending_return_at: Option<Instant>,
 }
 
 static PRECISION_SWITCH: Mutex<PrecisionSwitchRuntime> = Mutex::new(PrecisionSwitchRuntime {
     enabled: false,
-    press_key: Some(Key::ShiftLeft),
-    return_key: Some(Key::Space),
+    mode: 2,
+    press_key: Some(Key::Num4),
+    return_key: Some(Key::Num1),
     delay_ms: 150.0,
+    wait_ms: 150.0,
+    trigger_key: Some(Key::F6),
+    trigger_input: String::new(),
+    trigger_held: false,
+    loop_active: false,
     pending_return_at: None,
 });
 
@@ -2330,6 +2610,9 @@ fn precision_return_tx() -> &'static mpsc::Sender<Key> {
     TX.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Key>();
         thread::spawn(move || {
+            let sleeper = spin_sleep::SpinSleeper::new(500_000)
+                .with_spin_strategy(spin_sleep::SpinStrategy::SpinLoopHint);
+
             #[cfg(not(target_os = "macos"))]
             let mut enigo = Enigo::new(&Settings::default()).ok();
 
@@ -2338,7 +2621,7 @@ fn precision_return_tx() -> &'static mpsc::Sender<Key> {
                 if let Some(code) = keycode_for_macos_key(key) {
                     unsafe {
                         post_precision_cg_key(code, true);
-                        thread::sleep(Duration::from_millis(30));
+                        sleeper.sleep(Duration::from_millis(30));
                         post_precision_cg_key(code, false);
                     }
                 }
@@ -2350,7 +2633,7 @@ fn precision_return_tx() -> &'static mpsc::Sender<Key> {
                     }
                     if let Some(e) = enigo.as_mut() {
                         let _ = e.key(enigo_key, Direction::Press);
-                        thread::sleep(Duration::from_millis(30));
+                        sleeper.sleep(Duration::from_millis(30));
                         let _ = e.key(enigo_key, Direction::Release);
                     }
                 }
@@ -2360,32 +2643,107 @@ fn precision_return_tx() -> &'static mpsc::Sender<Key> {
     })
 }
 
+fn sleep_until_deadline(deadline: Instant, sleeper: &spin_sleep::SpinSleeper) {
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        let rem = deadline - now;
+        if rem > Duration::from_millis(20) {
+            thread::sleep(Duration::from_millis(5));
+        } else {
+            sleeper.sleep_until(deadline);
+            break;
+        }
+    }
+}
+
 fn ensure_precision_watcher_started() {
     static WATCHER_ONCE: Once = Once::new();
     WATCHER_ONCE.call_once(|| {
         thread::spawn(|| {
-            loop {
-                thread::sleep(Duration::from_millis(5));
+            // Only spin-wait for the last 0.5ms to keep CPU usage near zero
+            let sleeper = spin_sleep::SpinSleeper::new(500_000)
+                .with_spin_strategy(spin_sleep::SpinStrategy::SpinLoopHint);
 
-                let return_key = {
+            let mut next_cycle = Instant::now();
+            let mut was_looping = false;
+
+            loop {
+                let snapshot = {
                     let mut p = PRECISION_SWITCH.lock().unwrap_or_else(|e| e.into_inner());
                     if !p.enabled {
                         p.pending_return_at = None;
+                        p.loop_active = false;
                         None
-                    } else if let Some(deadline) = p.pending_return_at {
-                        if Instant::now() >= deadline {
-                            p.pending_return_at = None;
-                            p.return_key
+                    } else if p.mode == 2 {
+                        // Tap mode
+                        let ret = if let Some(deadline) = p.pending_return_at {
+                            if Instant::now() >= deadline {
+                                p.pending_return_at = None;
+                                p.return_key
+                            } else {
+                                None
+                            }
                         } else {
                             None
-                        }
+                        };
+                        Some((2, ret, None, 0.0, 0.0, false))
                     } else {
-                        None
+                        // Hold (0) / Toggle (1)
+                        Some((
+                            p.mode,
+                            p.return_key,
+                            p.press_key,
+                            p.delay_ms,
+                            p.wait_ms,
+                            p.loop_active,
+                        ))
                     }
                 };
 
-                if let Some(key) = return_key {
-                    let _ = precision_return_tx().send(key);
+                match snapshot {
+                    Some((2, Some(ret_key), _, _, _, _)) => {
+                        was_looping = false;
+                        let _ = precision_return_tx().send(ret_key);
+                    }
+                    Some((0 | 1, return_key, press_key, delay_ms, wait_ms, true)) => {
+                        if !was_looping {
+                            next_cycle = Instant::now();
+                            was_looping = true;
+                        }
+
+                        // 1. Press Key (30ms tap handled by precision_return_tx)
+                        if let Some(pk) = press_key {
+                            let _ = precision_return_tx().send(pk);
+                        }
+
+                        // 2. Wait for 30ms tap + Switch Delay (ms)
+                        next_cycle +=
+                            Duration::from_micros(30_000 + (delay_ms.max(0.0) * 1000.0) as u64);
+                        sleep_until_deadline(next_cycle, &sleeper);
+
+                        // 3. Switch Back Key (30ms tap)
+                        if let Some(rk) = return_key {
+                            let _ = precision_return_tx().send(rk);
+                        }
+
+                        // 4. Wait for 30ms tap + Wait (ms) before next cycle
+                        next_cycle +=
+                            Duration::from_micros(30_000 + (wait_ms.max(0.0) * 1000.0) as u64);
+                        sleep_until_deadline(next_cycle, &sleeper);
+
+                        // Catch up if the thread ever fell behind
+                        let now = Instant::now();
+                        if now > next_cycle + Duration::from_millis(50) {
+                            next_cycle = now;
+                        }
+                    }
+                    _ => {
+                        was_looping = false;
+                        thread::sleep(Duration::from_millis(5));
+                    }
                 }
             }
         });
@@ -2398,10 +2756,18 @@ fn sync_precision_switch(state: &GeneratedState) {
     ensure_macos_strafe_tap_started();
     let mut p = PRECISION_SWITCH.lock().unwrap_or_else(|e| e.into_inner());
     p.enabled = state.precision_switch_enabled;
+    p.mode = state.precision_mode;
     p.press_key = parse_key(&state.precision_press_key);
     p.return_key = parse_key(&state.precision_return_key);
-    p.delay_ms = state.precision_delay_ms.max(0.0);
-    if !p.enabled {
+    p.delay_ms = state.precision_delay_ms.max(10.0);
+    p.wait_ms = state.precision_wait_ms.max(10.0);
+    p.trigger_key = parse_key(&state.input);
+    p.trigger_input = state.input.clone();
+    if !p.enabled || p.mode == 2 {
+        p.loop_active = false;
+        p.trigger_held = false;
+    }
+    if !p.enabled || p.mode != 2 {
         p.pending_return_at = None;
     }
 }
@@ -2411,11 +2777,42 @@ fn handle_hook_event(event: rdev::Event) {
         return;
     }
 
-    if let EventType::KeyPress(k) = event.event_type {
+    {
         let mut p = PRECISION_SWITCH.lock().unwrap_or_else(|e| e.into_inner());
-        if p.enabled && p.press_key == Some(k) {
-            p.pending_return_at =
-                Some(Instant::now() + Duration::from_millis(p.delay_ms.max(0.0) as u64));
+        if p.enabled {
+            if p.mode == 2 {
+                // Tap mode: listen for Press Key
+                if let EventType::KeyPress(k) = event.event_type {
+                    if p.press_key == Some(k) {
+                        p.pending_return_at = Some(
+                            Instant::now() + Duration::from_millis(p.delay_ms.max(0.0) as u64),
+                        );
+                    }
+                }
+            } else {
+                // Hold (0) / Toggle (1): listen for Clicker's Input
+                let (pressed, released) = match event.event_type {
+                    EventType::KeyPress(k) => (p.trigger_key == Some(k), false),
+                    EventType::KeyRelease(k) => (false, p.trigger_key == Some(k)),
+                    EventType::ButtonPress(b) => (button_matches(&p.trigger_input, b), false),
+                    EventType::ButtonRelease(b) => (false, button_matches(&p.trigger_input, b)),
+                    _ => (false, false),
+                };
+
+                if pressed && !p.trigger_held {
+                    p.trigger_held = true;
+                    if p.mode == 1 {
+                        p.loop_active = !p.loop_active;
+                    } else {
+                        p.loop_active = true;
+                    }
+                } else if released {
+                    p.trigger_held = false;
+                    if p.mode == 0 {
+                        p.loop_active = false;
+                    }
+                }
+            }
         }
     }
 
