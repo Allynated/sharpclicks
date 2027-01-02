@@ -10,8 +10,11 @@ docker run --rm --platform linux/arm64 \
     export DEBIAN_FRONTEND=noninteractive
 
     apt-get update
-    apt-get install -y curl wget file build-essential pkg-config \
-      libx11-dev libxtst-dev libxdo-dev libxkbcommon-dev libxcb1-dev libgl1-mesa-dev
+    apt-get install -y curl wget file build-essential pkg-config cmake \
+      libx11-dev libxext-dev libxft-dev libxinerama-dev libxcursor-dev \
+      libxrender-dev libxfixes-dev libpango1.0-dev libfontconfig1-dev \
+      libcairo2-dev libxtst-dev libxdo-dev libxkbcommon-dev libxcb1-dev \
+      libgl1-mesa-dev
 
     curl https://sh.rustup.rs -sSf | sh -s -- -y
     . "$HOME/.cargo/env"
@@ -20,8 +23,8 @@ docker run --rm --platform linux/arm64 \
     mkdir -p /tools
     cd /tools
     wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-aarch64.AppImage
-    wget -q https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-aarch64.AppImage
-    chmod +x *.AppImage
+    wget -q -O linuxdeploy-plugin-appimage https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-aarch64.AppImage
+    chmod +x linuxdeploy-aarch64.AppImage linuxdeploy-plugin-appimage
     export PATH=/tools:$PATH
 
     cd /src
